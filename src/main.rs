@@ -3,6 +3,7 @@
 
 mod ai;
 mod chats;
+mod models;
 
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -10,8 +11,9 @@ use std::io::{Read, Write};
 const HELP: &str = "toren-assistant: chat with the AI tools on this computer
 
   toren-assistant                     Open the panel, or close it
-  toren-assistant ais                 The AIs that can be used
-  toren-assistant ask AI [CHAT]       Ask what comes in on stdin, in a new chat or in CHAT
+  toren-assistant ais [new]           The AIs that can be used, as last seen or asked anew
+  toren-assistant ask AI [CHAT]       Ask what comes in on stdin, in a new chat or in CHAT.
+                                      AI is a tool and its model, such as claude:haiku
   toren-assistant chats               The saved chats, newest first
   toren-assistant chat CHAT           One saved chat
   toren-assistant delete CHAT         Delete it";
@@ -28,7 +30,11 @@ fn main() {
     let result = match args[..] {
         [] | ["open"] => open(),
         ["ais"] => {
-            emit(json!(ai::installed()));
+            emit(models::saved());
+            Ok(())
+        }
+        ["ais", "new"] => {
+            emit(models::ask_all());
             Ok(())
         }
         ["ask", ai] => ask(ai, None),
@@ -76,7 +82,7 @@ fn ask(ai: &str, chat: Option<&str>) -> Result<(), String> {
         emit(json!({"type": "delta", "text": text}))
     });
     if !answer.text.trim().is_empty() {
-        let mut message = json!({"role": "ai", "text": answer.text, "ai": ai.name});
+        let mut message = json!({"role": "ai", "text": answer.text, "ai": ai.name()});
         if answer.stopped || answer.problem.is_some() {
             message["stopped"] = json!(true);
         }

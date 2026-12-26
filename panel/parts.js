@@ -36,6 +36,16 @@ function isWeb(link) {
     return /^https?:\/\/[^\s]+$/i.test(link);
 }
 
+// The models of one tool, or with words to look for, those of all tools.
+function search(ais, words, tool) {
+    var wanted = words.toLowerCase().split(/\s+/).filter(function (w) { return w; });
+    if (wanted.length === 0) return ais.filter(function (a) { return a.tool === tool; });
+    return ais.filter(function (a) {
+        var all = (a.id + " " + a.tool + " " + a.name + " " + a.note).toLowerCase();
+        return wanted.every(function (w) { return all.indexOf(w) >= 0; });
+    });
+}
+
 function ago(time, now) {
     var min = Math.floor((now - time) / 60000);
     if (min < 1) return "just now";

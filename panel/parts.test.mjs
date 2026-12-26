@@ -22,3 +22,9 @@ test("only web links open", () => {
     assert.ok(c.isWeb("https://toren.org/a"));
     for (const bad of ["file:///etc/passwd", "javascript:x", "steam://run/1", "/bin/sh"]) assert.ok(!c.isWeb(bad));
 });
+test("a search looks in every tool", () => {
+    const ais = [{ id: "claude:opus", tool: "Claude Code", name: "Opus", note: "" }, { id: "grok:claude-opus-5", tool: "Grok", name: "Claude Opus 5", note: "" }];
+    assert.equal(c.search(ais, "", "Grok").length, 1);
+    assert.equal(c.search(ais, " opus claude", "Grok").length, 2);
+    assert.equal(c.search(ais, "opus grok", "").length, 1);
+});

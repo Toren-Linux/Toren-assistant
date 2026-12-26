@@ -1,10 +1,11 @@
 //! The AI tools. Each runs once for each answer, in an empty folder, with all
 //! of its own tools off: it can talk and nothing else.
 
-use crate::chats;
+use crate::{chats, models};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -24,28 +25,53 @@ go into detail only when asked. Markdown is shown, but no tables and no pictures
 You can only talk for now: you cannot see the screen, open apps, read files or go online. \
 Never say that you did such a thing; say how the person can do it.";
 
-#[derive(Clone, Copy, PartialEq)]
-enum Tool {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tool {
     Claude,
     OpenCode,
+    Antigravity,
+    Grok,
 }
 
-#[derive(Clone, Copy)]
+pub const TOOLS: [Tool; 4] = [Tool::Claude, Tool::OpenCode, Tool::Antigravity, Tool::Grok];
+
+impl Tool {
+    pub fn id(self) -> &'static str {
+        self.program()
+    }
+    pub fn program(self) -> &'static str {
+        match self {
+            Tool::Claude => "claude",
+            Tool::OpenCode => "opencode",
+            Tool::Antigravity => "agy",
+            Tool::Grok => "grok",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Tool::Claude => "Claude Code",
+            Tool::OpenCode => "OpenCode",
+            Tool::Antigravity => "Antigravity",
+            Tool::Grok => "Grok",
+        }
+    }
+    pub fn here(self) -> bool {
+        // Grok keeps some tools whatever it is told, so it only runs in a box
+        find_program(self.program()).is_some() && (self != Tool::Grok || find_program("bwrap").is_some())
+    }
+}
+
+/// A model of one of the tools, written `claude:haiku`.
 pub struct Ai {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub note: &'static str,
-    tool: Tool,
-    model: &'static str,
+    pub tool: Tool,
+    pub model: String,
 }
 
-/// OpenCode's are its own free ones: a model of another account can cost money.
-const ALL: [Ai; 4] = [
-    Ai { id: "claude-fast", name: "Claude Haiku", note: "Quick answers", tool: Tool::Claude, model: "haiku" },
-    Ai { id: "claude-smart", name: "Claude Sonnet", note: "Harder questions, uses more of your limit", tool: Tool::Claude, model: "sonnet" },
-    Ai { id: "opencode-deepseek", name: "DeepSeek Flash", note: "Free with OpenCode", tool: Tool::OpenCode, model: "opencode/deepseek-v4.1-flash-free" },
-    Ai { id: "opencode-pickle", name: "Big Pickle", note: "Free with OpenCode", tool: Tool::OpenCode, model: "opencode/big-pickle" },
-];
+impl Ai {
+    pub fn name(&self) -> String {
+        format!("{} · {}", self.tool.name(), models::name(self.tool, &self.model))
+    }
+}
 
 pub struct Answer {
     pub text: String,
@@ -53,38 +79,31 @@ pub struct Answer {
     pub problem: Option<String>,
 }
 
-fn program(tool: Tool) -> &'static str {
-    match tool {
-        Tool::Claude => "claude",
-        Tool::OpenCode => "opencode",
-    }
-}
-
-fn on_path(name: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(name).is_file()))
+pub fn find_program(name: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join(name)).find(|file| file.is_file())
 }
 
 pub fn find(id: &str) -> Option<Ai> {
-    ALL.into_iter().find(|ai| ai.id == id && on_path(program(ai.tool)))
+    let (tool, model) = id.split_once(':')?;
+    let tool = TOOLS.into_iter().find(|t| t.id() == tool && t.here())?;
+    // it becomes an argument, and must not become an option
+    let fine = |b: u8| b.is_ascii_alphanumeric() || b"._:/~@+-".contains(&b);
+    (!model.is_empty() && !model.starts_with('-') && model.bytes().all(fine))
+        .then(|| Ai { tool, model: model.into() })
 }
 
-pub fn installed() -> Vec<Value> {
-    ALL.iter()
-        .filter(|ai| on_path(program(ai.tool)))
-        .map(|ai| json!({"id": ai.id, "name": ai.name, "note": ai.note}))
-        .collect()
-}
-
-fn command(ai: &Ai) -> Command {
-    let mut c = Command::new(program(ai.tool));
+fn command(ai: &Ai) -> Result<Command, String> {
+    let model = ai.model.as_str();
+    let mut c = Command::new(ai.tool.program());
     match ai.tool {
-        Tool::Claude => c.args([
-            "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
-            "--no-session-persistence", "--permission-prompts", "none", "--model", ai.model,
-            "--output-format", "stream-json", "--include-partial-messages", "--verbose",
-            "--system-prompt", ROLE,
-        ]),
+        Tool::Claude => {
+            c.args([
+                "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+                "--no-session-persistence", "--permission-prompts", "none", "--model", model,
+                "--output-format", "stream-json", "--include-partial-messages", "--verbose",
+                "--system-prompt", ROLE,
+            ]);
+        }
         Tool::OpenCode => {
             let no = json!({"*": "deny"});
             let config = json!({
@@ -94,11 +113,77 @@ fn command(ai: &Ai) -> Command {
             });
             c.env("OPENCODE_CONFIG_CONTENT", config.to_string()).args([
                 "run", "--standalone", "--archived", "--title", "Toren Assistant", "--format", "json",
-                "--agent", "toren", "-m", ai.model,
-            ])
+                "--agent", "toren", "-m", model,
+            ]);
         }
-    };
-    c
+        Tool::Antigravity => {
+            // it finds its sign-in through the session bus, so no box around this one
+            let deny = ["command", "unsandboxed", "read_file", "write_file", "read_url", "execute_url", "mcp"]
+                .map(|kind| format!("{kind}(*)"));
+            c.args(["--no-server", "--disable-slash-commands", "--settings"])
+                .arg(json!({"permissions": {"deny": deny}}).to_string())
+                .args(["--model", model, "--input-format", "stream-json", "--output-format", "stream-json", "-p", ""]);
+        }
+        Tool::Grok => {
+            c = boxed()?;
+            c.args([
+                "--prompt-file", "/dev/stdin", "--verbatim", "--rules", ROLE, "--tools", "TodoWrite", "--deny", "*",
+                "--deny", "MCPTool(*)", "--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan",
+                "--disable-web-search", "--no-auto-update", "--output-format", "stream-json",
+                "--include-partial-messages", "-m", model,
+            ]);
+        }
+    }
+    Ok(c)
+}
+
+/// Grok in a box: the system to read, its own sign-in, and the internet. The
+/// files of the person are not there, nor its hooks, its connections to other
+/// services, or the service of a Grok that runs outside.
+fn boxed() -> Result<Command, String> {
+    let program = find_program("grok").and_then(|p| p.canonicalize().ok()).ok_or("Grok is not installed.")?;
+    let home = chats::home();
+    let grok = home.join(".grok");
+    let settings = chats::private_dir(chats::state())?.join("grok.toml");
+    std::fs::write(&settings, "[managed_mcps]\nenabled = false\ngateway_tools_enabled = false\n[workflows]\nenabled = false\n")
+        .map_err(|e| format!("Grok could not be set up: {e}"))?;
+    let inside = Path::new("/run/grok");
+    let chat = Path::new("/run/chat");
+    let mut c = Command::new("bwrap");
+    c.args(["--ro-bind", "/usr", "/usr"]);
+    for dir in ["/bin", "/sbin", "/lib", "/lib64"] {
+        match std::fs::read_link(dir) {
+            Ok(to) => c.arg("--symlink").arg(to).arg(dir),
+            Err(_) => c.args(["--ro-bind-try", dir, dir]),
+        };
+    }
+    for file in ["ssl", "ca-certificates", "pki", "resolv.conf", "hosts", "nsswitch.conf", "passwd", "localtime"] {
+        let file = format!("/etc/{file}");
+        c.args(["--ro-bind-try", &file, &file]);
+    }
+    c.args(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs"]).arg(&home);
+    c.arg("--bind").arg(&grok).arg(&grok);
+    for dir in ["hooks", "sessions", "agent-host"] {
+        c.arg("--tmpfs").arg(grok.join(dir));
+    }
+    c.arg("--ro-bind").arg(&settings).arg(grok.join("config.toml"));
+    c.arg("--ro-bind").arg(program).arg(inside);
+    c.args(["--unshare-all", "--share-net", "--die-with-parent", "--new-session", "--clearenv"]);
+    c.arg("--setenv").arg("HOME").arg(&home);
+    c.args(["--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LANG", "C.UTF-8", "--setenv", "TERM", "dumb"]);
+    c.args(["--setenv", "GROK_WORKFLOWS", "0", "--setenv", "GROK_MANAGED_MCPS_ENABLED", "0"]);
+    c.arg("--dir").arg(chat).arg("--chdir").arg(chat).arg("--").arg(inside);
+    Ok(c)
+}
+
+/// What goes to the tool on stdin.
+fn input(tool: Tool, prompt: &str) -> String {
+    if tool != Tool::Antigravity {
+        return prompt.into();
+    }
+    // it has no place of its own for the role
+    let text = format!("{ROLE}\nUse none of your tools: they are all off.\n\n{prompt}");
+    format!("{}\n", json!({"event": "user", "message": {"role": "user", "content": text}}))
 }
 
 static CHILD: AtomicI32 = AtomicI32::new(0);
@@ -136,7 +221,7 @@ fn listen_for_stop() {
 fn start(ai: &Ai, prompt: &str) -> Result<Child, String> {
     let dir = chats::private_dir(chats::state().join("empty"))?;
     let me = std::process::id() as i32;
-    let mut c = command(ai);
+    let mut c = command(ai)?;
     c.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
     unsafe {
         c.pre_exec(move || {
@@ -152,11 +237,11 @@ fn start(ai: &Ai, prompt: &str) -> Result<Child, String> {
             Ok(())
         });
     }
-    let mut child = c.spawn().map_err(|e| format!("{} did not start: {e}", ai.name))?;
+    let mut child = c.spawn().map_err(|e| format!("{} did not start: {e}", ai.tool.name()))?;
     CHILD.store(child.id() as i32, Ordering::SeqCst);
     // on stdin and not as an argument, which every user of the computer can read
     let mut stdin = child.stdin.take().expect("piped");
-    let prompt = prompt.to_string();
+    let prompt = input(ai.tool, prompt);
     std::thread::spawn(move || stdin.write_all(prompt.as_bytes()));
     Ok(child)
 }
@@ -177,6 +262,15 @@ fn read(tool: Tool, line: &str) -> Event {
             Event::Text(text(&v["event"]["delta"]["text"]))
         }
         (Tool::Claude, "result") if v["is_error"] == true => Event::Problem(text(&v["result"])),
+        // the whole message comes once more at the end, without a time
+        (Tool::Grok, "assistant") if v["timestamp_ms"].is_number() => Event::Text(
+            v["message"]["content"].as_array().into_iter().flatten().map(|part| text(&part["text"])).collect(),
+        ),
+        (Tool::Grok, "result") if v["is_error"] == true => Event::Problem(text(&v["result"])),
+        (Tool::Antigravity, _) if v["step_update"]["step_type"] == "agent_response" => {
+            Event::Text(text(&v["step_update"]["text_delta"]))
+        }
+        (Tool::Antigravity, _) if v["result"]["status"] == "ERROR" => Event::Problem(text(&v["result"]["error"])),
         (Tool::OpenCode, "text") => Event::Text(text(&v["part"]["text"])),
         (Tool::OpenCode, "error") => {
             let e = &v["error"];
@@ -191,19 +285,21 @@ fn read(tool: Tool, line: &str) -> Event {
 fn plain(ai: &Ai, said: &str) -> String {
     let low = said.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
-    let tool = if ai.tool == Tool::Claude { "Claude" } else { "OpenCode" };
-    if has(&["limit", "quota", "429"]) {
+    let tool = ai.tool.name();
+    if has(&["credit", "not included in", "payment", "402", "insufficient"]) {
+        format!("{} costs extra in {tool}, and there is no credit left for it. Choose another AI below.", models::name(ai.tool, &ai.model))
+    } else if has(&["limit", "quota", "429"]) {
         format!("The limit of {tool} is used up for now. Choose another AI below, or try again later.")
-    } else if has(&["log in", "login", "logged in", "api key", "unauthorized", "authenticat", "401"]) {
-        format!("You are not signed in to {tool}. Run {} in a terminal once and sign in.", program(ai.tool))
+    } else if has(&["log in", "login", "logged in", "api key", "unauthorized", "authentic", "401"]) {
+        format!("You are not signed in to {tool}. Run {} in a terminal once and sign in.", ai.tool.program())
     } else if has(&["resolve", "enotfound", "econnrefused", "network", "connection error", "unable to connect", "fetch failed", "offline"]) {
         format!("{tool} cannot be reached. Is the internet on?")
     } else if has(&["overloaded", "529", "503"]) {
         format!("{tool} is very busy. Try again in a moment.")
     } else if said.trim().is_empty() {
-        format!("{} gave no answer. Try again, or choose another AI below.", ai.name)
+        format!("{} gave no answer. Try again, or choose another AI below.", ai.name())
     } else {
-        format!("{} had a problem: {}", ai.name, said.trim().chars().take(300).collect::<String>())
+        format!("{} had a problem: {}", ai.name(), said.trim().chars().take(300).collect::<String>())
     }
 }
 
@@ -235,10 +331,23 @@ pub fn ask(ai: &Ai, prompt: &str, mut say: impl FnMut(&str)) -> Answer {
     });
     let mut problem = None;
     let mut silent = false;
+    // where the part that is being said starts, and in how many pieces it came
+    let (mut part, mut pieces) = (0, 0);
     loop {
         match rx.recv_timeout(SILENCE) {
             Ok(line) => match read(ai.tool, &line) {
                 Event::Text(text) if !text.is_empty() => {
+                    // Grok says a part once more in one piece when it is done with it
+                    if ai.tool == Tool::Grok && pieces > 1 && answer.text[part..] == text {
+                        pieces = 0;
+                        continue;
+                    }
+                    if pieces == 0 && !answer.text.is_empty() {
+                        say("\n\n");
+                        answer.text.push_str("\n\n");
+                        part = answer.text.len();
+                    }
+                    pieces += 1;
                     say(&text);
                     answer.text.push_str(&text);
                 }
@@ -264,7 +373,7 @@ pub fn ask(ai: &Ai, prompt: &str, mut say: impl FnMut(&str)) -> Answer {
         return answer;
     }
     if silent {
-        answer.problem = Some(format!("{} took too long. Try again.", ai.name));
+        answer.problem = Some(format!("{} took too long. Try again.", ai.name()));
     } else if let Some(said) = problem {
         answer.problem = Some(plain(ai, &said));
     } else if answer.text.trim().is_empty() || !ended.is_ok_and(|s| s.success()) {
@@ -277,34 +386,55 @@ pub fn ask(ai: &Ai, prompt: &str, mut say: impl FnMut(&str)) -> Answer {
 mod tests {
     use super::*;
 
+    fn args(tool: Tool) -> Vec<String> {
+        let c = command(&Ai { tool, model: "m".into() }).unwrap();
+        c.get_args().map(|a| a.to_string_lossy().into_owned()).collect()
+    }
+    fn after<'a>(args: &'a [String], name: &str) -> Vec<&'a str> {
+        args.windows(2).filter(|w| w[0] == name).map(|w| w[1].as_str()).collect()
+    }
+
     #[test]
-    fn no_tool_of_an_ai_is_on() {
-        for ai in ALL {
-            let c = command(&ai);
-            let args: Vec<_> = c.get_args().map(|a| a.to_string_lossy()).collect();
-            match ai.tool {
-                Tool::Claude => {
-                    let at = args.iter().position(|a| a == "--tools").unwrap();
-                    assert_eq!(args[at + 1], "");
-                    assert!(args.iter().any(|a| a == "--safe-mode") && args.iter().any(|a| a == "--strict-mcp-config"));
-                }
-                Tool::OpenCode => {
-                    let (_, config) = c.get_envs().find(|(k, _)| *k == "OPENCODE_CONFIG_CONTENT").unwrap();
-                    let v: Value = serde_json::from_str(&config.unwrap().to_string_lossy()).unwrap();
-                    assert_eq!(v["agent"]["toren"]["permission"]["*"], "deny");
-                    assert!(!args.iter().any(|a| a == "--auto"));
-                    assert!(ai.model.starts_with("opencode/"), "{} can cost money", ai.model);
-                }
-            }
+    fn claude_has_no_tools() {
+        let a = args(Tool::Claude);
+        assert_eq!(after(&a, "--tools"), [""]);
+        assert!(a.iter().any(|a| a == "--safe-mode") && a.iter().any(|a| a == "--strict-mcp-config"));
+    }
+
+    #[test]
+    fn opencode_denies_every_tool() {
+        let c = command(&Ai { tool: Tool::OpenCode, model: "m".into() }).unwrap();
+        let (_, config) = c.get_envs().find(|(k, _)| *k == "OPENCODE_CONFIG_CONTENT").unwrap();
+        let v: Value = serde_json::from_str(&config.unwrap().to_string_lossy()).unwrap();
+        assert_eq!(v["agent"]["toren"]["permission"]["*"], "deny");
+        assert!(!args(Tool::OpenCode).iter().any(|a| a == "--auto"));
+    }
+
+    #[test]
+    fn antigravity_denies_commands_and_files() {
+        let a = args(Tool::Antigravity);
+        for kind in ["command(*)", "unsandboxed(*)", "read_file(*)", "write_file(*)", "mcp(*)"] {
+            assert!(after(&a, "--settings")[0].contains(kind), "{kind}");
+        }
+        assert!(!a.iter().any(|a| a.contains("skip-permissions")));
+    }
+
+    #[test]
+    fn an_id_is_a_model_and_never_an_option() {
+        for bad in ["claude", "claude:", "claude:--tools", "claude:a b", "nothing:x", "claude:a\nb"] {
+            assert!(find(bad).is_none(), "{bad}");
         }
     }
 
     #[test]
     fn problems_are_said_plainly() {
+        let ai = Ai { tool: Tool::Grok, model: "claude-sonnet-5-6".into() };
         let cases = [("Free usage limit reached.", "used up"), ("Not logged in · Please run /login", "not signed in"),
+            ("Claude Sonnet 5.6 is not included in your weekly usage: Buy credits", "costs extra in Grok"),
+            ("Error: authentication required. Run 'agy' to log in", "not signed in"),
             ("getaddrinfo ENOTFOUND api", "internet"), ("", "no answer"), ("odd thing", "odd thing")];
         for (said, wanted) in cases {
-            assert!(plain(&ALL[0], said).contains(wanted), "{said}");
+            assert!(plain(&ai, said).contains(wanted), "{said}");
         }
     }
 }

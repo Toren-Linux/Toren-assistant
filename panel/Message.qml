@@ -94,10 +94,11 @@ Item {
             }
         }
         Text {
-            visible: msg.stopped
-            text: "Stopped"
+            visible: text !== ""
+            text: [msg.ai, msg.stopped ? "stopped" : ""].filter(t => t).join(" · ")
+            textFormat: Text.PlainText
             color: Look.dim
-            font.pixelSize: 12
+            font.pixelSize: 11
         }
     }
 }

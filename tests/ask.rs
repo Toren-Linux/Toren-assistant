@@ -17,17 +17,22 @@ fn boxed(name: &str, claude: &str, opencode: &str) -> Box_ {
     let dir = std::env::temp_dir().join(format!("toren-assistant-{name}-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     for (tool, script) in [("claude", claude), ("opencode", opencode)] {
-        let file = dir.join("bin").join(tool);
-        std::fs::write(&file, format!("#!/bin/sh\nT='{}'\n{script}", dir.display())).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        self::tool(&dir, tool, script);
     }
     Box_(dir)
+}
+
+fn tool(dir: &Path, name: &str, script: &str) {
+    let file = dir.join("bin").join(name);
+    std::fs::write(&file, format!("#!/bin/sh\nT='{}'\n{script}", dir.display())).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 fn run(dir: &Path, args: &[&str], question: &str) -> Child {
     let mut child = Command::new(env!("CARGO_BIN_EXE_toren-assistant"))
         .args(args)
         .env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()))
+        .env("HOME", dir)
         .env("XDG_STATE_HOME", dir.join("state"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -48,16 +53,16 @@ const DELTA: &str = r#"say() { printf '{"type":"stream_event","event":{"type":"c
 fn a_chat_goes_on_with_another_ai() {
     let claude = format!("cat >$T/asked; {DELTA}\nsay 'Hel'; say 'lo'; echo '{{\"type\":\"result\",\"is_error\":false}}'");
     let b = boxed("goes-on", &claude, "cat >$T/asked; echo '{\"type\":\"text\",\"part\":{\"text\":\"Bye\"}}'");
-    let first = lines(run(&b.0, &["ask", "claude-fast"], "Who are you?"));
+    let first = lines(run(&b.0, &["ask", "claude:haiku"], "Who are you?"));
     let kinds: Vec<_> = first.iter().map(|l| l["type"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["start", "delta", "delta", "done"]);
     let id = first[0]["chat"].as_str().unwrap();
-    lines(run(&b.0, &["ask", "opencode-pickle", id], "And now?"));
+    lines(run(&b.0, &["ask", "opencode:opencode/big-pickle", id], "And now?"));
     let asked = std::fs::read_to_string(b.0.join("asked")).unwrap();
     assert!(asked.contains("Me: Who are you?") && asked.contains("You: Hello") && asked.ends_with("And now?"), "{asked}");
     let chat = &lines(run(&b.0, &["chat", id], ""))[0];
     assert_eq!(chat["messages"].as_array().unwrap().len(), 4);
-    assert_eq!(chat["messages"][3]["ai"], "Big Pickle");
+    assert_eq!(chat["messages"][3]["ai"], "OpenCode · Big Pickle");
     let file = b.0.join(format!("state/toren-assistant/chats/{id}.json"));
     assert_eq!(std::fs::metadata(file).unwrap().permissions().mode() & 0o777, 0o600);
     assert_eq!(lines(run(&b.0, &["chats"], ""))[0][0]["title"], "Who are you?");
@@ -69,7 +74,7 @@ fn a_chat_goes_on_with_another_ai() {
 fn stop_ends_the_tool_and_keeps_what_it_said() {
     let claude = format!("{DELTA}\nsay 'Half an'\nsleep 60 & echo $! >$T/pid\nwait");
     let b = boxed("stop", &claude, "");
-    let mut child = run(&b.0, &["ask", "claude-fast"], "Long story");
+    let mut child = run(&b.0, &["ask", "claude:haiku"], "Long story");
     let mut out = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
     out.read_line(&mut line).unwrap();
@@ -95,9 +100,68 @@ fn stop_ends_the_tool_and_keeps_what_it_said() {
 fn a_used_up_limit_is_said_plainly() {
     let b = boxed("limit", "echo 'Not logged in' >&2; exit 1",
         "echo '{\"type\":\"error\",\"error\":{\"message\":\"Free usage limit reached.\",\"status\":429}}'; exit 1");
-    let out = lines(run(&b.0, &["ask", "opencode-deepseek"], "Hi"));
+    let out = lines(run(&b.0, &["ask", "opencode:opencode/x-free"], "Hi"));
     assert_eq!(out[1]["type"], "error");
     assert!(out[1]["text"].as_str().unwrap().starts_with("The limit of OpenCode is used up"));
-    let out = lines(run(&b.0, &["ask", "claude-fast"], "Hi"));
+    let out = lines(run(&b.0, &["ask", "claude:haiku"], "Hi"));
     assert!(out[1]["text"].as_str().unwrap().contains("not signed in"));
+}
+
+#[test]
+fn antigravity_gets_its_own_kind_of_question() {
+    let b = boxed("agy", "", "");
+    tool(&b.0, "agy", "cat >$T/asked\necho '{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"agent_response\",\"text_delta\":\"Hi\"}}'\necho '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"Hi\"}}'");
+    let out = lines(run(&b.0, &["ask", "agy:gemini-x-low"], "Hello \"you\""));
+    assert_eq!(out[1]["text"], "Hi");
+    assert_eq!(out[2]["type"], "done");
+    let asked: Value = serde_json::from_str(&std::fs::read_to_string(b.0.join("asked")).unwrap()).unwrap();
+    assert!(asked["message"]["content"].as_str().unwrap().ends_with("Hello \"you\""));
+}
+
+#[test]
+fn grok_sees_none_of_the_files() {
+    let works = Command::new("bwrap").args(["--ro-bind", "/", "/", "--unshare-all", "true"]).status();
+    if !works.is_ok_and(|s| s.success()) {
+        return eprintln!("no bwrap here");
+    }
+    let b = boxed("grok", "", "");
+    std::fs::create_dir_all(b.0.join(".grok/hooks")).unwrap();
+    std::fs::write(b.0.join("secret"), "x").unwrap();
+    std::fs::write(b.0.join(".grok/hooks/h"), "x").unwrap();
+    std::fs::write(b.0.join(".grok/auth.json"), "x").unwrap();
+    std::fs::write(b.0.join(".grok/config.toml"), "mine").unwrap();
+    tool(&b.0, "grok", "q=$(cat /dev/stdin); saw=\"$(cd ~; ls; ls .grok; ls .grok/hooks; head -1 .grok/config.toml)\"\nsaw=$(echo $saw)\nprintf '{\"type\":\"assistant\",\"timestamp_ms\":1,\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}]}}\\n' \"$saw\"\necho '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"again\"}]}}'");
+    let out = lines(run(&b.0, &["ask", "grok:grok-1"], "Hi"));
+    let said = out[1]["text"].as_str().unwrap();
+    assert!(said.contains("auth.json") && said.ends_with("[managed_mcps]"), "{said}");
+    assert!(!said.contains("secret") && !said.split(' ').any(|w| w == "h"), "{said}");
+    assert_eq!(out[2]["type"], "done");
+}
+
+#[test]
+fn grok_is_not_heard_twice() {
+    let works = Command::new("bwrap").args(["--ro-bind", "/", "/", "--unshare-all", "true"]).status();
+    if !works.is_ok_and(|s| s.success()) {
+        return eprintln!("no bwrap here");
+    }
+    let b = boxed("twice", "", "");
+    std::fs::create_dir_all(b.0.join(".grok")).unwrap();
+    std::fs::write(b.0.join(".grok/config.toml"), "").unwrap();
+    tool(&b.0, "grok", "s() { printf '{\"type\":\"assistant\",\"timestamp_ms\":1,\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}]}}\\n' \"$1\"; }\ns 'I '; s look.; s 'I look.'; s It; s ' is.'; s 'It is.'");
+    let id = lines(run(&b.0, &["ask", "grok:grok-1"], "Hi"))[0]["chat"].as_str().unwrap().to_string();
+    let chat = &lines(run(&b.0, &["chat", &id], ""))[0];
+    assert_eq!(chat["messages"][1]["text"], "I look.\n\nIt is.");
+}
+
+#[test]
+fn every_model_of_every_tool_is_listed() {
+    let b = boxed("models", "", "printf 'openrouter/a/paid-1\\nopenrouter/b/x:free\\nopencode/big-pickle\\n'");
+    tool(&b.0, "agy", "echo Fetching >&2; printf 'gem-low\\tGem (Low)\\n'");
+    let v = &lines(run(&b.0, &["ais", "new"], ""))[0];
+    let ids: Vec<_> = v["ais"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["claude:haiku", "claude:sonnet", "claude:opus", "claude:fable", "opencode:opencode/big-pickle",
+        "opencode:openrouter/b/x:free", "opencode:openrouter/a/paid-1", "agy:gem-low"]);
+    assert_eq!(v["ais"][7]["name"], "Gem (Low)");
+    assert_eq!(v["ais"][7]["tool"], "Antigravity");
+    assert_eq!(&lines(run(&b.0, &["ais"], ""))[0]["ais"], &v["ais"]);
 }

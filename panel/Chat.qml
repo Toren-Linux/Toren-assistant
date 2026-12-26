@@ -15,14 +15,27 @@ Rectangle {
     property string chatId: ""
     property var ais: []
     property var ai: ais.find(a => a.id === saved.ai) || ais[0] || null
+    property string tool: ""          // whose models the picker shows
+    readonly property var tools: ais.map(a => a.tool).filter((t, i, all) => all.indexOf(t) === i)
+    readonly property var offered: Parts.search(ais, find.text, tool)
     property var history: []
     property string view: "chat"      // chat, history, ais
     readonly property bool empty: messages.count === 0
-    onViewChanged: if (view === "history") chats.running = true
+    onViewChanged: {
+        if (view === "history") chats.running = true;
+        if (view === "ais") {
+            chat.tool = chat.ai ? chat.ai.tool : "";
+            find.clear();
+            find.forceActiveFocus();
+            var at = chat.offered.findIndex(a => a.id === chat.ai.id);
+            Qt.callLater(() => aiList.positionViewAtIndex(Math.max(0, at), ListView.Center));
+        }
+    }
+    function use(ai) { saved.ai = ai.id; chat.view = "chat"; input.forceActiveFocus(); }
 
     readonly property real wantedHeight: head.height + foot.height
         + (view === "history" ? Math.min(420, Math.max(120, historyList.contentHeight + 16))
-            : view === "ais" ? aiList.height + 16
+            : view === "ais" ? 440
             : empty ? hello.height : Math.min(480, list.contentHeight + 24))
     Behavior on height { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
@@ -72,7 +85,7 @@ Rectangle {
         } else if (v.type === "delta") {
             if (chat.waiting) {
                 chat.waiting = false;
-                messages.append({ role: "ai", text: v.text, ai: chat.ai.name, stopped: false });
+                messages.append({ role: "ai", text: v.text, ai: chat.ai.tool + " · " + chat.ai.name, stopped: false });
             } else {
                 messages.setProperty(last, "text", messages.get(last).text + v.text);
             }
@@ -135,9 +148,31 @@ Rectangle {
         onExited: chats.running = true
     }
     Process {
+        id: lookup
+        property bool done: false
         running: true
         command: [chat.program, "ais"]
-        stdout: StdioCollector { onStreamFinished: { try { chat.ais = JSON.parse(text); } catch (e) { chat.ais = []; } } }
+        stdout: StdioCollector {
+            onStreamFinished: {
+                var v;
+                try { v = JSON.parse(text); } catch (e) { v = null; }
+                if (v && v.ais) chat.ais = v.ais;
+                lookup.done = true;
+                // asking the tools takes seconds: the known ones show meanwhile
+                if (v && v.old && !asked.running) asked.running = true;
+            }
+        }
+    }
+    Process {
+        id: asked
+        command: [chat.program, "ais", "new"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                var v;
+                try { v = JSON.parse(text); } catch (e) { return; }
+                if (v.ais && v.ais.length > 0) chat.ais = v.ais;
+            }
+        }
     }
     FileView {
         path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/toren-assistant/panel.json"
@@ -186,14 +221,14 @@ Rectangle {
             Orb { width: 58; height: 58; anchors.horizontalCenter: parent.horizontalCenter }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: chat.ais.length > 0 ? "What can I help you with?" : "No AI tool found"
+                text: chat.ais.length > 0 || !lookup.done ? "What can I help you with?" : "No AI tool found"
                 color: Look.ink
                 font.pixelSize: 19; font.weight: Font.Medium
             }
             Text {
-                visible: chat.ais.length === 0
+                visible: chat.ais.length === 0 && lookup.done
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "Install Claude Code or OpenCode, then open this again."
+                text: "Install Claude Code, OpenCode, Antigravity or Grok."
                 color: Look.dim; font.pixelSize: 13
             }
             Row {
@@ -317,34 +352,91 @@ Rectangle {
         }
 
         // ── the AIs ──
-        Column {
-            id: aiList
+        Item {
+            id: picker
             visible: chat.view === "ais"
-            x: 10; width: parent.width - 20
-            spacing: 2
-            Repeater {
-                model: chat.ais
-                Rectangle {
+            anchors { fill: parent; leftMargin: 14; rightMargin: 14; bottomMargin: 10 }
+
+            Rectangle {
+                id: findBox
+                anchors { left: parent.left; right: parent.right; top: parent.top }
+                height: 38; radius: 12
+                color: Look.fill
+                border.color: find.activeFocus ? Qt.alpha(Look.accent, 0.45) : Look.line
+                Text { id: glass; anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter } text: "search"; color: Look.dim; font.family: "Material Symbols Rounded"; font.pixelSize: 18 }
+                TextInput {
+                    id: find
+                    anchors { left: glass.right; leftMargin: 8; right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                    color: Look.ink; selectionColor: Look.accent; selectedTextColor: Look.onAccent
+                    font.pixelSize: 14
+                    clip: true
+                    onTextChanged: aiList.positionViewAtBeginning()
+                    Keys.onEscapePressed: { chat.view = "chat"; input.forceActiveFocus(); }
+                    onAccepted: if (chat.offered.length > 0) chat.use(chat.offered[0])
+                    Text { visible: find.length === 0; text: "Search " + chat.ais.length + " models"; color: Qt.alpha(Look.dim, 0.7); font.pixelSize: 14 }
+                }
+            }
+            Row {
+                id: toolRow
+                anchors { left: parent.left; top: findBox.bottom; topMargin: 10 }
+                spacing: 6
+                Repeater {
+                    model: chat.tools
+                    Rectangle {
+                        id: tab
+                        required property string modelData
+                        // a search looks at all of them
+                        readonly property bool on: chat.tool === modelData && find.text === ""
+                        width: tabText.implicitWidth + 24; height: 30; radius: 15
+                        color: on ? Qt.alpha(Look.accent, 0.2) : tabArea.containsMouse ? Look.fillHover : Look.fill
+                        border.color: on ? Qt.alpha(Look.accent, 0.4) : Look.line
+                        Text { id: tabText; anchors.centerIn: parent; text: tab.modelData; color: tab.on ? Look.ink : Look.dim; font.pixelSize: 13 }
+                        MouseArea {
+                            id: tabArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: { find.clear(); chat.tool = tab.modelData; aiList.positionViewAtBeginning(); }
+                        }
+                    }
+                }
+            }
+            ListView {
+                id: aiList
+                anchors { left: parent.left; right: parent.right; top: toolRow.bottom; topMargin: 8; bottom: parent.bottom }
+                clip: true
+                spacing: 2
+                boundsBehavior: Flickable.StopAtBounds
+                model: chat.offered
+                delegate: Rectangle {
                     id: one
                     required property var modelData
                     readonly property bool used: chat.ai !== null && chat.ai.id === modelData.id
-                    width: aiList.width; height: 50; radius: 12
+                    width: aiList.width; height: 40; radius: 10
                     color: oneArea.containsMouse ? Look.fillHover : used ? Look.fill : "transparent"
-                    Column {
-                        anchors { left: parent.left; leftMargin: 12; verticalCenter: parent.verticalCenter }
-                        spacing: 2
-                        Text { text: one.modelData.name; color: Look.ink; font.pixelSize: 14 }
-                        Text { text: one.modelData.note; color: Look.dim; font.pixelSize: 12 }
-                    }
                     Text {
-                        visible: one.used
-                        anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
-                        text: "check"; color: Look.accent; font.family: "Material Symbols Rounded"; font.pixelSize: 20
+                        anchors { left: parent.left; leftMargin: 12; right: side.left; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                        text: one.modelData.name; textFormat: Text.PlainText; elide: Text.ElideRight
+                        color: Look.ink; font.pixelSize: 14
                     }
-                    MouseArea {
-                        id: oneArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                        onClicked: { saved.ai = one.modelData.id; chat.view = "chat"; input.forceActiveFocus(); }
+                    Row {
+                        id: side
+                        anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                        spacing: 8
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: find.text !== "" ? [one.modelData.tool, one.modelData.note].filter(t => t).join(" · ") : one.modelData.note
+                            color: one.modelData.note === "Free" ? Look.accent : Look.dim; font.pixelSize: 12
+                        }
+                        Text {
+                            visible: one.used
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "check"; color: Look.accent; font.family: "Material Symbols Rounded"; font.pixelSize: 18
+                        }
                     }
+                    MouseArea { id: oneArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: chat.use(one.modelData) }
+                }
+                Text {
+                    visible: aiList.count === 0
+                    anchors.centerIn: parent
+                    text: asked.running ? "Looking for models" : "Nothing found"; color: Look.dim; font.pixelSize: 13
                 }
             }
         }
@@ -412,7 +504,8 @@ Rectangle {
                     id: chipRow
                     anchors.centerIn: parent
                     spacing: 4
-                    Text { text: chat.ai ? chat.ai.name : ""; color: Look.dim; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: chat.ai ? chat.ai.tool : ""; color: Look.ink; font.pixelSize: 12; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
+                    Text { text: chat.ai ? "· " + chat.ai.name : ""; textFormat: Text.PlainText; color: Look.dim; font.pixelSize: 12; width: Math.min(implicitWidth, 320); elide: Text.ElideRight; anchors.verticalCenter: parent.verticalCenter }
                     Text { text: "keyboard_arrow_up"; color: Look.dim; font.family: "Material Symbols Rounded"; font.pixelSize: 16; rotation: chat.view === "ais" ? 180 : 0; anchors.verticalCenter: parent.verticalCenter }
                 }
                 MouseArea { id: chipArea; anchors.fill: parent; hoverEnabled: true; enabled: !chat.busy; cursorShape: Qt.PointingHandCursor; onClicked: chat.view = chat.view === "ais" ? "chat" : "ais" }
