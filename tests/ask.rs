@@ -187,3 +187,22 @@ fn the_guide_goes_along_only_when_it_fits() {
     assert!(with.contains("toren rollback") && !with.contains("clicking") && with.ends_with("How do I undo an update?"));
     assert!(!asked("Write a poem about rain").contains("<guide>"));
 }
+
+#[test]
+fn the_panel_comes_with_the_program() {
+    let b = boxed("panel", "", "");
+    // no panel runs yet, so the first call fails and the second shows it
+    tool(&b.0, "quickshell", "[ \"$1\" != ipc ] || exit 1\necho \"$@\" >$T/opened; ls \"$(dirname \"$2\")\" >$T/files");
+    let status = Command::new(env!("CARGO_BIN_EXE_toren-assistant"))
+        .env("PATH", format!("{}:/usr/bin:/bin", b.0.join("bin").display()))
+        .env("XDG_RUNTIME_DIR", &b.0)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(std::fs::read_to_string(b.0.join("opened")).unwrap().trim().ends_with("toren-assistant/panel/shell.qml"));
+    let files = std::fs::read_to_string(b.0.join("files")).unwrap();
+    for entry in std::fs::read_dir("panel").unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        assert!(name.ends_with(".mjs") || files.lines().any(|f| f == name), "{name} is not in the program");
+    }
+}

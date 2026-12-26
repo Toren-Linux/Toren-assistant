@@ -9,10 +9,9 @@ if [ "${1:-}" = remove ]; then
 	exit
 fi
 cargo build --release --locked
-mkdir -p "$HOME/.local/bin" "$data/applications" "$HOME/.local/share/toren-assistant"
+mkdir -p "$HOME/.local/bin" "$data/applications"
+rm -rf "$HOME/.local/share/toren-assistant" # an older version kept its panel there
 install -m755 "${CARGO_TARGET_DIR:-target}/release/toren-assistant" "$HOME/.local/bin/toren-assistant"
-rm -rf "$HOME/.local/share/toren-assistant/panel"
-cp -r panel "$HOME/.local/share/toren-assistant/panel"
 # the launcher of the desktop may not have ~/.local/bin in its PATH
 sed "s|^Exec=.*|Exec=$HOME/.local/bin/toren-assistant|" toren-assistant.desktop >"$data/applications/toren-assistant.desktop"
 echo "Installed. Open “Toren Assistant” from the launcher."

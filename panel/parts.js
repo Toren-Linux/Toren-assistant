@@ -36,6 +36,11 @@ function isWeb(link) {
     return /^https?:\/\/[^\s]+$/i.test(link);
 }
 
+// Whether a model can answer here at all.
+function answers(ai) {
+    return ai.note !== "Only in OpenCode itself";
+}
+
 // The models of one tool, or with words to look for, those of all tools.
 function search(ais, words, tool) {
     var wanted = words.toLowerCase().split(/\s+/).filter(function (w) { return w; });

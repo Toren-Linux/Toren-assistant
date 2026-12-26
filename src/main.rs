@@ -53,6 +53,10 @@ fn main() {
         }
         ["chat", id] => chats::load(id).map(emit),
         ["delete", id] => chats::delete(id),
+        ["--version"] => {
+            println!("toren-assistant {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         ["help" | "--help" | "-h"] => {
             println!("{HELP}");
             Ok(())
@@ -108,37 +112,45 @@ fn ask(ai: &str, chat: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// The panel is part of the program, so that the two always fit together.
+const PANEL: [(&str, &str); 7] = [
+    ("Chat.qml", include_str!("../panel/Chat.qml")),
+    ("Icon.qml", include_str!("../panel/Icon.qml")),
+    ("Look.qml", include_str!("../panel/Look.qml")),
+    ("Message.qml", include_str!("../panel/Message.qml")),
+    ("Orb.qml", include_str!("../panel/Orb.qml")),
+    ("parts.js", include_str!("../panel/parts.js")),
+    ("shell.qml", include_str!("../panel/shell.qml")),
+];
+
+/// Toren's check for virtual machines, which need software rendering.
+const START: &str = r#"env=/usr/share/toren/session/toren-graphics-env; [ ! -r "$env" ] || . "$env"; exec quickshell -p "$1""#;
+
 /// The panel runs only while it is open, so an unused assistant costs no memory.
 fn open() -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
-    let panel = panel().ok_or("The panel is not installed.")?;
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .map_or_else(chats::state, |p| p.join("toren-assistant"))
+        .join("panel");
+    let file = dir.join("shell.qml");
     let told = Command::new("quickshell")
-        .args(["ipc", "-p", &panel, "call", "assistant", "toggle"])
+        .args(["ipc", "-p"])
+        .arg(&file)
+        .args(["call", "assistant", "toggle"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
     if told.is_ok_and(|s| s.success()) {
         return Ok(());
     }
-    let me = std::env::current_exe().unwrap_or_else(|_| "toren-assistant".into());
-    let problem = Command::new("quickshell")
-        .args(["-p", &panel])
-        .env("TOREN_ASSISTANT", me)
-        .exec();
-    Err(format!("The panel did not start: {problem}"))
-}
-
-fn panel() -> Option<String> {
-    let mut places = Vec::new();
-    if let Some(dir) = std::env::var_os("TOREN_ASSISTANT_PANEL") {
-        places.push(std::path::PathBuf::from(dir));
+    chats::private_dir(dir.clone())?;
+    for (name, text) in PANEL {
+        std::fs::write(dir.join(name), text).map_err(|e| format!("The panel could not be set up: {e}"))?;
     }
-    places.push(chats::home().join(".local/share/toren-assistant/panel"));
-    places.push("/usr/share/toren-assistant/panel".into());
-    places
-        .into_iter()
-        .map(|dir| dir.join("shell.qml"))
-        .find(|file| file.is_file())
-        .map(|file| file.to_string_lossy().into_owned())
+    let me = std::env::current_exe().unwrap_or_else(|_| "toren-assistant".into());
+    let problem = Command::new("sh").args(["-c", START, "sh"]).arg(&file).env("TOREN_ASSISTANT", me).exec();
+    Err(format!("The panel did not start: {problem}"))
 }

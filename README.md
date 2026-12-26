@@ -24,6 +24,8 @@ Later: safe actions on the computer after you allow them, voice, spoken answers.
 
 ## Install
 
+Toren Linux comes with it: **Super + Z**. Elsewhere, or to try a change:
+
     ./install.sh
 
 Needs Rust, Quickshell, a Wayland desktop with layer-shell (Hyprland), and one of the AI tools. Grok needs bubblewrap too. `./install.sh remove` takes it away.

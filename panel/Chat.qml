@@ -14,13 +14,14 @@ Rectangle {
     property bool waiting: false      // asked, and nothing said yet
     property string chatId: ""
     property var ais: []
-    property var ai: ais.find(a => a.id === saved.ai) || ais[0] || null
+    property var ai: ais.find(a => a.id === saved.ai) || ais.find(Parts.answers) || ais[0] || null
     property string tool: ""          // whose models the picker shows
     readonly property var tools: ais.map(a => a.tool).filter((t, i, all) => all.indexOf(t) === i)
     readonly property var offered: Parts.search(ais, find.text, tool)
     property var history: []
     property string view: "chat"      // chat, history, ais
     readonly property bool empty: messages.count === 0
+    readonly property bool ready: ais.some(Parts.answers)   // there is an AI that can answer
     onViewChanged: {
         if (view === "history") chats.running = true;
         if (view === "ais") {
@@ -153,7 +154,8 @@ Rectangle {
                 if (v && v.ais) chat.ais = v.ais;
                 lookup.done = true;
                 // asking the tools takes seconds: the known ones show meanwhile
-                if (v && v.old && !asked.running) asked.running = true;
+                // and without an AI that can answer, the person may have just signed in
+                if (v && (v.old || !chat.ready) && !asked.running) asked.running = true;
             }
         }
     }
@@ -215,18 +217,22 @@ Rectangle {
             Orb { width: 58; height: 58; anchors.horizontalCenter: parent.horizontalCenter }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: chat.ais.length > 0 || !lookup.done ? "What can I help you with?" : "No AI tool found"
+                text: chat.ready || !lookup.done || asked.running ? "What can I help you with?" : "Connect an AI first"
                 color: Look.ink
                 font.pixelSize: 19; font.weight: Font.Medium
             }
             Text {
-                visible: chat.ais.length === 0 && lookup.done
+                visible: !chat.ready && lookup.done && !asked.running
+                width: Math.min(420, parent.width - 40)
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "Install Claude Code, OpenCode, Antigravity or Grok."
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                lineHeight: 1.25
+                text: "This panel uses the AI tools on your computer. Open OpenCode, type /connect and sign in to a provider. OpenRouter has free models. Or install Claude Code, Antigravity or Grok and sign in there."
                 color: Look.dim; font.pixelSize: 13
             }
             Row {
-                visible: chat.ais.length > 0
+                visible: chat.ready
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 8
                 Repeater {
