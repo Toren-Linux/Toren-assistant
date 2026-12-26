@@ -286,7 +286,9 @@ fn plain(ai: &Ai, said: &str) -> String {
     let low = said.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
     let tool = ai.tool.name();
-    if has(&["credit", "not included in", "payment", "402", "insufficient"]) {
+    if ai.tool == Tool::OpenCode && has(&["free usage limit"]) {
+        format!("OpenCode gives {} only to its own app, not to this panel. Choose another AI below.", models::name(ai.tool, &ai.model))
+    } else if has(&["credit", "not included in", "payment", "402", "insufficient"]) {
         format!("{} costs extra in {tool}, and there is no credit left for it. Choose another AI below.", models::name(ai.tool, &ai.model))
     } else if has(&["limit", "quota", "429"]) {
         format!("The limit of {tool} is used up for now. Choose another AI below, or try again later.")

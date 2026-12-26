@@ -103,7 +103,10 @@ fn a_used_up_limit_is_said_plainly() {
         "echo '{\"type\":\"error\",\"error\":{\"message\":\"Free usage limit reached.\",\"status\":429}}'; exit 1");
     let out = lines(run(&b.0, &["ask", "opencode:opencode/x-free"], "Hi"));
     assert_eq!(out[1]["type"], "error");
-    assert!(out[1]["text"].as_str().unwrap().starts_with("The limit of OpenCode is used up"));
+    assert!(out[1]["text"].as_str().unwrap().starts_with("OpenCode gives X only to its own app"));
+    // and it still says so when the chat is opened again
+    let saved = lines(run(&b.0, &["chat", out[0]["chat"].as_str().unwrap()], "")).remove(0);
+    assert_eq!(saved["messages"][1]["role"], "error");
     let out = lines(run(&b.0, &["ask", "claude:haiku"], "Hi"));
     assert!(out[1]["text"].as_str().unwrap().contains("not signed in"));
 }
@@ -160,8 +163,8 @@ fn every_model_of_every_tool_is_listed() {
     tool(&b.0, "agy", "echo Fetching >&2; printf 'gem-low\\tGem (Low)\\n'");
     let v = &lines(run(&b.0, &["ais", "new"], ""))[0];
     let ids: Vec<_> = v["ais"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["claude:haiku", "claude:sonnet", "claude:opus", "claude:fable", "opencode:opencode/big-pickle",
-        "opencode:openrouter/b/x:free", "opencode:openrouter/a/paid-1", "agy:gem-low"]);
+    assert_eq!(ids, ["claude:haiku", "claude:sonnet", "claude:opus", "claude:fable", "opencode:openrouter/b/x:free",
+        "opencode:openrouter/a/paid-1", "opencode:opencode/big-pickle", "agy:gem-low"]);
     assert_eq!(v["ais"][7]["name"], "Gem (Low)");
     assert_eq!(v["ais"][7]["tool"], "Antigravity");
     assert_eq!(&lines(run(&b.0, &["ais"], ""))[0]["ais"], &v["ais"]);

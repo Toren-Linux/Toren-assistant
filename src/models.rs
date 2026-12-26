@@ -17,7 +17,13 @@ fn now() -> u64 {
 }
 
 fn free(model: &str) -> bool {
-    model.ends_with(":free") || (model.starts_with("opencode/") && (model.ends_with("-free") || model.ends_with("/big-pickle")))
+    model.ends_with(":free")
+}
+
+/// OpenCode gives its own free models away for work in OpenCode. It refuses
+/// them when the tools are off, which they always are here.
+fn elsewhere(model: &str) -> bool {
+    model.starts_with("opencode/") && (model.ends_with("-free") || model.ends_with("/big-pickle"))
 }
 
 /// `openrouter/z-ai/glm-5.2:free` is "Glm 5.2".
@@ -57,6 +63,7 @@ fn note(tool: Tool, model: &str) -> &'static str {
             _ => "Uses the most of your limit",
         },
         Tool::OpenCode if free(model) => "Free",
+        Tool::OpenCode if elsewhere(model) => "Only in OpenCode itself",
         Tool::OpenCode if model.starts_with("openrouter/") => "Uses OpenRouter credit",
         Tool::Grok if !model.starts_with("grok") && !model.starts_with("composer") => "May need Grok credit",
         _ => "",
@@ -83,7 +90,7 @@ fn offered(tool: Tool) -> Vec<Value> {
         Tool::OpenCode => {
             let text = output(tool, &["models", "--standalone"]);
             let mut all: Vec<&str> = text.lines().map(str::trim).filter(|l| l.contains('/') && !l.contains(' ')).collect();
-            all.sort_by_key(|m| (!free(m), !m.starts_with("opencode/")));
+            all.sort_by_key(|m| (elsewhere(m), !free(m), !m.starts_with("opencode/")));
             all.iter().map(|m| entry(tool, m, &name(tool, m))).collect()
         }
         Tool::Antigravity => output(tool, &["models"])
@@ -173,5 +180,6 @@ mod tests {
     #[test]
     fn what_can_cost_money_is_never_called_free() {
         assert!(!free("openrouter/a/freedom") && !free("openrouter/x/y-free") && free("openrouter/x/y:free"));
+        assert_eq!(note(Tool::OpenCode, "opencode/big-pickle"), "Only in OpenCode itself");
     }
 }

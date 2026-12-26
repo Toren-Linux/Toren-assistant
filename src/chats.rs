@@ -100,7 +100,7 @@ pub fn list() -> Vec<Value> {
 /// The chat as one message. The AI tools could remember it themselves, but then
 /// another AI could not go on with it, and each would keep a copy of its own.
 pub fn prompt(chat: &Value) -> String {
-    let messages = chat["messages"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let messages: Vec<&Value> = chat["messages"].as_array().into_iter().flatten().filter(|m| m["role"] != "error").collect();
     let Some((question, before)) = messages.split_last() else {
         return String::new();
     };

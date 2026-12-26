@@ -96,6 +96,11 @@ fn ask(ai: &str, chat: Option<&str>) -> Result<(), String> {
         }
         chats::add(&mut chat, message)?;
     }
+    // a question without an answer says why, also when the chat is opened again
+    let why = answer.problem.clone().or_else(|| (answer.stopped && answer.text.trim().is_empty()).then(|| "Stopped.".into()));
+    if let Some(why) = why {
+        chats::add(&mut chat, json!({"role": "error", "text": why}))?;
+    }
     if let Some(problem) = answer.problem {
         return Err(problem);
     }

@@ -99,8 +99,8 @@ Rectangle {
             var last = messages.count - 1;
             if (stopped && last >= 0 && messages.get(last).role === "ai")
                 messages.setProperty(last, "stopped", true);
-            else if (chat.waiting && !stopped)
-                messages.append({ role: "error", text: "No answer came. Try again.", ai: "", stopped: false });
+            else if (chat.waiting)
+                messages.append({ role: "error", text: stopped ? "Stopped." : "No answer came. Try again.", ai: "", stopped: false });
             chat.waiting = false;
             input.forceActiveFocus();
         }
