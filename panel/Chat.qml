@@ -33,12 +33,6 @@ Rectangle {
     }
     function use(ai) { saved.ai = ai.id; chat.view = "chat"; input.forceActiveFocus(); }
 
-    readonly property real wantedHeight: head.height + foot.height
-        + (view === "history" ? Math.min(420, Math.max(120, historyList.contentHeight + 16))
-            : view === "ais" ? 440
-            : empty ? hello.height : Math.min(480, list.contentHeight + 24))
-    Behavior on height { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-
     radius: 22
     color: Qt.alpha(Look.back, 0.97)
     border.color: Look.line
@@ -216,7 +210,7 @@ Rectangle {
             id: hello
             visible: chat.empty && chat.view === "chat"
             width: parent.width
-            topPadding: 14; bottomPadding: 22
+            anchors.verticalCenter: parent.verticalCenter
             spacing: 18
             Orb { width: 58; height: 58; anchors.horizontalCenter: parent.horizontalCenter }
             Text {
@@ -266,7 +260,7 @@ Rectangle {
             anchors { fill: parent; leftMargin: 20; rightMargin: 20 }
             topMargin: 8; bottomMargin: 16
             spacing: 16
-            // all of them: the height of the card is the height of the chat
+            // all of them, so that the end of the chat is where it is said to be
             cacheBuffer: 100000
             boundsBehavior: Flickable.StopAtBounds
             model: messages

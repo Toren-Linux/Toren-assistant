@@ -32,18 +32,15 @@ ShellRoot {
         margins.bottom: 84
         exclusionMode: ExclusionMode.Ignore
         implicitWidth: 600
-        implicitHeight: 640
+        implicitHeight: 580
         color: "transparent"
         WlrLayershell.namespace: "toren-assistant"
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
-        // clicks beside the card reach what is behind it
-        mask: Region { item: chat }
 
         Chat {
             id: chat
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-            height: Math.min(wantedHeight, win.height)
+            anchors.fill: parent
             onCloseRequested: root.close()
             onBusyChanged: if (!busy && root.leaving) Qt.quit()
         }
