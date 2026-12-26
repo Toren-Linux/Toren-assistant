@@ -1,0 +1,103 @@
+//! The whole program against pretend AI tools: nothing goes online.
+
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+
+struct Box_(PathBuf);
+impl Drop for Box_ {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn boxed(name: &str, claude: &str, opencode: &str) -> Box_ {
+    let dir = std::env::temp_dir().join(format!("toren-assistant-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    for (tool, script) in [("claude", claude), ("opencode", opencode)] {
+        let file = dir.join("bin").join(tool);
+        std::fs::write(&file, format!("#!/bin/sh\nT='{}'\n{script}", dir.display())).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    Box_(dir)
+}
+
+fn run(dir: &Path, args: &[&str], question: &str) -> Child {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_toren-assistant"))
+        .args(args)
+        .env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()))
+        .env("XDG_STATE_HOME", dir.join("state"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(question.as_bytes()).unwrap();
+    child
+}
+
+fn lines(child: Child) -> Vec<Value> {
+    let out = child.wait_with_output().unwrap().stdout;
+    String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+const DELTA: &str = r#"say() { printf '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"%s"}}}\n' "$1"; }"#;
+
+#[test]
+fn a_chat_goes_on_with_another_ai() {
+    let claude = format!("cat >$T/asked; {DELTA}\nsay 'Hel'; say 'lo'; echo '{{\"type\":\"result\",\"is_error\":false}}'");
+    let b = boxed("goes-on", &claude, "cat >$T/asked; echo '{\"type\":\"text\",\"part\":{\"text\":\"Bye\"}}'");
+    let first = lines(run(&b.0, &["ask", "claude-fast"], "Who are you?"));
+    let kinds: Vec<_> = first.iter().map(|l| l["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["start", "delta", "delta", "done"]);
+    let id = first[0]["chat"].as_str().unwrap();
+    lines(run(&b.0, &["ask", "opencode-pickle", id], "And now?"));
+    let asked = std::fs::read_to_string(b.0.join("asked")).unwrap();
+    assert!(asked.contains("Me: Who are you?") && asked.contains("You: Hello") && asked.ends_with("And now?"), "{asked}");
+    let chat = &lines(run(&b.0, &["chat", id], ""))[0];
+    assert_eq!(chat["messages"].as_array().unwrap().len(), 4);
+    assert_eq!(chat["messages"][3]["ai"], "Big Pickle");
+    let file = b.0.join(format!("state/toren-assistant/chats/{id}.json"));
+    assert_eq!(std::fs::metadata(file).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(lines(run(&b.0, &["chats"], ""))[0][0]["title"], "Who are you?");
+    lines(run(&b.0, &["delete", id], ""));
+    assert_eq!(lines(run(&b.0, &["chats"], ""))[0].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn stop_ends_the_tool_and_keeps_what_it_said() {
+    let claude = format!("{DELTA}\nsay 'Half an'\nsleep 60 & echo $! >$T/pid\nwait");
+    let b = boxed("stop", &claude, "");
+    let mut child = run(&b.0, &["ask", "claude-fast"], "Long story");
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    let start: Value = serde_json::from_str(&line).unwrap();
+    out.read_line(&mut line).unwrap();
+    while !b.0.join("pid").exists() {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    Command::new("kill").arg(child.id().to_string()).status().unwrap();
+    let asked = std::time::Instant::now();
+    child.wait().unwrap();
+    assert!(asked.elapsed().as_millis() < 1000, "the tool did not end when it was told to");
+    let chat = &lines(run(&b.0, &["chat", start["chat"].as_str().unwrap()], ""))[0];
+    assert_eq!(chat["messages"][1]["text"], "Half an");
+    assert_eq!(chat["messages"][1]["stopped"], true);
+    let pid = std::fs::read_to_string(b.0.join("pid")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let state = std::fs::read_to_string(format!("/proc/{}/stat", pid.trim())).unwrap_or_default();
+    assert!(state.is_empty() || state.contains(") Z "), "the tool still runs");
+}
+
+#[test]
+fn a_used_up_limit_is_said_plainly() {
+    let b = boxed("limit", "echo 'Not logged in' >&2; exit 1",
+        "echo '{\"type\":\"error\",\"error\":{\"message\":\"Free usage limit reached.\",\"status\":429}}'; exit 1");
+    let out = lines(run(&b.0, &["ask", "opencode-deepseek"], "Hi"));
+    assert_eq!(out[1]["type"], "error");
+    assert!(out[1]["text"].as_str().unwrap().starts_with("The limit of OpenCode is used up"));
+    let out = lines(run(&b.0, &["ask", "claude-fast"], "Hi"));
+    assert!(out[1]["text"].as_str().unwrap().contains("not signed in"));
+}

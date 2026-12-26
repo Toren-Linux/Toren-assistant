@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Toren Assistant
+Comment=Chat with the AI tools on this computer
+Exec=toren-assistant
+Icon=user-available
+Terminal=false
+Categories=Utility;
+Keywords=ai;chat;assistant;claude;opencode;ask;
