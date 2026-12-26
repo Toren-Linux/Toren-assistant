@@ -4,6 +4,7 @@
 mod ai;
 mod chats;
 mod models;
+mod skills;
 
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -14,6 +15,7 @@ const HELP: &str = "toren-assistant: chat with the AI tools on this computer
   toren-assistant ais [new]           The AIs that can be used, as last seen or asked anew
   toren-assistant ask AI [CHAT]       Ask what comes in on stdin, in a new chat or in CHAT.
                                       AI is a tool and its model, such as claude:haiku
+  toren-assistant guide               The parts of Toren's guide for the question on stdin
   toren-assistant chats               The saved chats, newest first
   toren-assistant chat CHAT           One saved chat
   toren-assistant delete CHAT         Delete it";
@@ -39,6 +41,12 @@ fn main() {
         }
         ["ask", ai] => ask(ai, None),
         ["ask", ai, chat] => ask(ai, Some(chat)),
+        ["guide"] => {
+            let mut question = String::new();
+            let _ = std::io::stdin().take(200_000).read_to_string(&mut question);
+            print!("{}", skills::about(&question, ""));
+            Ok(())
+        }
         ["chats"] => {
             emit(json!(chats::list()));
             Ok(())

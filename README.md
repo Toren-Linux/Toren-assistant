@@ -4,6 +4,8 @@ A chat panel for the desktop that uses the AI tools already on the computer, wit
 
 **Early version.** It chats: type, get the answer as it is written, ask on, go back to older chats, change the AI in the middle of a chat. Works with every model of Claude Code, OpenCode, Antigravity and Grok, whichever are installed.
 
+It knows Toren: the parts of Toren's own agent skills (`/usr/share/toren/shell/agent/skills`) that fit your question go along with it. `echo "no sound" | toren-assistant guide` shows which.
+
 Later: safe actions on the computer after you allow them, voice, spoken answers.
 
 | Folder | What it is |

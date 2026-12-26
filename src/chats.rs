@@ -105,6 +105,8 @@ pub fn prompt(chat: &Value) -> String {
         return String::new();
     };
     let question = question["text"].as_str().unwrap_or("");
+    let asked = before.iter().rev().find(|m| m["role"] == "user");
+    let guide = crate::skills::about(question, asked.and_then(|m| m["text"].as_str()).unwrap_or(""));
     let mut kept = Vec::new();
     let mut size = 0;
     for m in before.iter().rev() {
@@ -116,10 +118,10 @@ pub fn prompt(chat: &Value) -> String {
         kept.push(format!("{}: {text}", if m["role"] == "user" { "Me" } else { "You" }));
     }
     if kept.is_empty() {
-        return format!("My message:\n{question}");
+        return format!("{guide}My message:\n{question}");
     }
     kept.reverse();
-    format!("Our chat so far:\n\n{}\n\nMy new message, which you answer now:\n{question}", kept.join("\n\n"))
+    format!("{guide}Our chat so far:\n\n{}\n\nMy new message, which you answer now:\n{question}", kept.join("\n\n"))
 }
 
 #[cfg(test)]

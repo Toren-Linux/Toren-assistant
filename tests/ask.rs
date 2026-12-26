@@ -34,6 +34,7 @@ fn run(dir: &Path, args: &[&str], question: &str) -> Child {
         .env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()))
         .env("HOME", dir)
         .env("XDG_STATE_HOME", dir.join("state"))
+        .env("TOREN_ASSISTANT_SKILLS", dir.join("skills"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -164,4 +165,22 @@ fn every_model_of_every_tool_is_listed() {
     assert_eq!(v["ais"][7]["name"], "Gem (Low)");
     assert_eq!(v["ais"][7]["tool"], "Antigravity");
     assert_eq!(&lines(run(&b.0, &["ais"], ""))[0]["ais"], &v["ais"]);
+}
+
+#[test]
+fn the_guide_goes_along_only_when_it_fits() {
+    let b = boxed("guide", "cat >$T/asked; echo '{\"type\":\"result\",\"is_error\":false}'", "");
+    std::fs::create_dir_all(b.0.join("skills/toren")).unwrap();
+    std::fs::write(b.0.join("skills/toren/update.md"), "# Updates\nHow this system is kept up to date, in one step.\n\
+        ## Going back\n`toren rollback` puts back the version from before an update.\n").unwrap();
+    std::fs::write(b.0.join("skills/toren/control.md"), "# Undo an update by clicking\nThis page is for agents that act on the computer.\n").unwrap();
+    let asked = |question| {
+        let id = lines(run(&b.0, &["ask", "claude:haiku"], question))[0]["chat"].as_str().unwrap().to_string();
+        let saved = lines(run(&b.0, &["chat", &id], "")).remove(0).to_string();
+        assert!(!saved.contains("toren rollback"), "the guide is not part of the chat");
+        std::fs::read_to_string(b.0.join("asked")).unwrap()
+    };
+    let with = asked("How do I undo an update?");
+    assert!(with.contains("toren rollback") && !with.contains("clicking") && with.ends_with("How do I undo an update?"));
+    assert!(!asked("Write a poem about rain").contains("<guide>"));
 }
