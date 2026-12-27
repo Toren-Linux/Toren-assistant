@@ -16,7 +16,12 @@ jobs:
       - uses: actions/checkout@v7
       - run: cargo build --locked
       - run: curl -fsSL https://ollama.com/install.sh | sh
-      - run: timeout 60 sh -c 'until ollama list; do sleep 1; done' && ollama pull smollm2:135m
+      # the installer does not always start it here
+      - run: |
+          sudo systemctl stop ollama || true
+          nohup ollama serve >ollama.log 2>&1 &
+          timeout 60 sh -c 'until ollama list 2>/dev/null; do sleep 1; done' || { cat ollama.log; exit 1; }
+          ollama pull smollm2:135m 2>&1 | tail -1
       - name: Ask
         run: |
           target/debug/toren-assistant ais new | tee ais
@@ -27,6 +32,6 @@ jobs:
           echo '{"name":"Mine","address":"127.0.0.1:11434"}' | target/debug/toren-assistant connect
           echo "Say hello" | target/debug/toren-assistant ask own:mine/smollm2:135m | tee out
           grep -q '"type":"delta"' out && tail -1 out | grep -q '"type":"done"'
-          sudo systemctl stop ollama
+          pkill -x ollama; sleep 2
           ! echo "Say hello" | target/debug/toren-assistant ask ollama:smollm2:135m | tee out
           grep -q "not running" out
