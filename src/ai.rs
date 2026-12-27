@@ -159,6 +159,37 @@ pub struct Answer {
     pub problem: Option<String>,
 }
 
+/// The AI tools install themselves into the home folder. A terminal looks there,
+/// but the desktop that opens the panel may not. Called before any thread starts.
+pub fn look_at_home() {
+    let home = chats::home();
+    let mut all: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    let mut more: Vec<PathBuf> = [
+        ".local/bin", "bin", ".opencode/bin", ".grok/bin", ".local/share/mise/shims", ".npm-global/bin", ".local/share/npm/bin",
+        ".local/share/pnpm", ".bun/bin", ".volta/bin", ".cargo/bin", ".nix-profile/bin",
+    ]
+    .iter()
+    .map(|d| home.join(d))
+    .collect();
+    // nvm has a folder for each version: the newest first
+    let version = |p: &PathBuf| -> Vec<u32> {
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        name.trim_start_matches('v').split('.').filter_map(|n| n.parse().ok()).collect()
+    };
+    let mut nvm: Vec<PathBuf> = std::fs::read_dir(home.join(".nvm/versions/node")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    nvm.sort_by_key(|p| std::cmp::Reverse(version(p)));
+    more.extend(nvm.into_iter().take(1).map(|p| p.join("bin")));
+    // after what is there: nothing at home takes the place of a program of the system
+    for dir in more {
+        if dir.is_dir() && !all.contains(&dir) {
+            all.push(dir);
+        }
+    }
+    if let Ok(path) = std::env::join_paths(all) {
+        std::env::set_var("PATH", path);
+    }
+}
+
 pub fn find_program(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join(name)).find(|file| file.is_file())
 }

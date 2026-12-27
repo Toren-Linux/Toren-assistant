@@ -122,6 +122,26 @@ fn every_tool_is_shown_also_when_it_is_missing() {
 }
 
 #[test]
+fn tools_in_the_home_folder_are_found_from_the_launcher() {
+    let b = boxed("home", "", "");
+    for (dir, name, says) in [(".local/bin", "agy", "home"), (".nvm/versions/node/v9.1.0/bin", "codex", "old"), (".nvm/versions/node/v22.3.0/bin", "codex", "new")] {
+        std::fs::create_dir_all(b.0.join(dir)).unwrap();
+        std::fs::create_dir_all(b.0.join("x")).unwrap();
+        tool(&b.0, "moving", &format!("[ \"$1\" = debug ] && echo '{{\"models\":[{{\"slug\":\"{says}\",\"visibility\":\"list\"}}]}}' || printf '{says}\\tHome\\n'"));
+        std::fs::rename(b.0.join("bin/moving"), b.0.join(dir).join(name)).unwrap();
+    }
+    // what the desktop gives to the programs it opens
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_toren-assistant")).args(args).env("PATH", "/usr/bin:/bin").env("HOME", &b.0)
+            .env("XDG_STATE_HOME", b.0.join("state")).output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(run(&["tools"]).contains(r#""name":"Antigravity","here":true"#));
+    let ais = run(&["ais", "new"]);
+    assert!(ais.contains("agy:home") && ais.contains("codex:new"), "{ais}");
+}
+
+#[test]
 fn a_used_up_limit_is_said_plainly() {
     let b = boxed("limit", "echo 'Not logged in' >&2; exit 1",
         "echo '{\"type\":\"error\",\"error\":{\"message\":\"Free usage limit reached.\",\"status\":429}}'; exit 1");
