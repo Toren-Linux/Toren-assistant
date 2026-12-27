@@ -12,6 +12,8 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 const SILENCE: Duration = Duration::from_secs(120);
+/// A model on this computer is first read from the disk, and thinks slowly.
+const SILENCE_HERE: Duration = Duration::from_secs(600);
 
 const ROLE: &str = "You are Toren, the assistant in the desktop of this person's computer. \
 It runs Toren Linux: Void Linux (packages with xbps, services with runit) with the Hyprland desktop. \
@@ -31,9 +33,15 @@ pub enum Tool {
     OpenCode,
     Antigravity,
     Grok,
+    Codex,
+    Gemini,
+    Copilot,
+    Ollama,
 }
 
-pub const TOOLS: [Tool; 4] = [Tool::Claude, Tool::OpenCode, Tool::Antigravity, Tool::Grok];
+pub const TOOLS: [Tool; 8] = [
+    Tool::Claude, Tool::OpenCode, Tool::Antigravity, Tool::Grok, Tool::Codex, Tool::Gemini, Tool::Copilot, Tool::Ollama,
+];
 
 impl Tool {
     pub fn id(self) -> &'static str {
@@ -45,6 +53,10 @@ impl Tool {
             Tool::OpenCode => "opencode",
             Tool::Antigravity => "agy",
             Tool::Grok => "grok",
+            Tool::Codex => "codex",
+            Tool::Gemini => "gemini",
+            Tool::Copilot => "copilot",
+            Tool::Ollama => "ollama",
         }
     }
     pub fn name(self) -> &'static str {
@@ -53,6 +65,10 @@ impl Tool {
             Tool::OpenCode => "OpenCode",
             Tool::Antigravity => "Antigravity",
             Tool::Grok => "Grok",
+            Tool::Codex => "Codex",
+            Tool::Gemini => "Gemini CLI",
+            Tool::Copilot => "Copilot",
+            Tool::Ollama => "Ollama",
         }
     }
     pub fn here(self) -> bool {
@@ -133,8 +149,92 @@ fn command(ai: &Ai) -> Result<Command, String> {
                 "--include-partial-messages", "-m", model,
             ]);
         }
+        Tool::Codex => {
+            // no settings of the person, so none of its connected services either
+            c.args([
+                "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "--json",
+                "--sandbox", "read-only", "--web-search", "disabled", "--no-subagents", "--no-read-memories",
+                "-c", "approval_policy=\"never\"", "-c",
+            ]);
+            c.arg(format!("model_instructions_file={}", json!(role_file()?)));
+            for feature in codex_off(&models::output(ai.tool, &["features", "list"]))? {
+                c.args(["--disable", feature]);
+            }
+            c.args(["-m", model, "-"]);
+        }
+        Tool::Gemini => {
+            // it takes its settings from the folder it runs in, once that is trusted
+            let dir = folder(ai.tool)?;
+            let settings = json!({
+                "tools": {"core": []}, "skills": {"enabled": false}, "hooksConfig": {"enabled": false},
+                "general": {"enableAutoUpdate": false}, "context": {"fileName": "NONE.md"}
+            });
+            chats::private_dir(dir.join(".gemini"))?;
+            write(&dir.join(".gemini/settings.json"), &settings.to_string())?;
+            let rules = chats::state().join("gemini.toml");
+            write(&rules, "[[rule]]\ntoolName = \"*\"\ndecision = \"deny\"\npriority = 999\n")?;
+            c.env("GEMINI_CLI_TRUST_WORKSPACE", "true").env("GEMINI_SYSTEM_MD", role_file()?);
+            c.arg("--admin-policy").arg(rules).args([
+                "--approval-mode", "default", "--extensions", "none", "--allowed-mcp-server-names", "none",
+                "--output-format", "stream-json", "--model", model,
+            ]);
+        }
+        Tool::Copilot => {
+            c.args([
+                "--available-tools=", "--disable-builtin-mcps", "--no-custom-instructions", "--no-ask-user",
+                "--no-auto-update", "--no-color", "--output-format", "json", "--stream", "on", "--model", model,
+            ]);
+        }
+        Tool::Ollama => {
+            // a service on this computer, which has no tools to turn off
+            c = Command::new("curl");
+            c.args(["--silent", "--show-error", "--no-buffer", "--noproxy", "*"]);
+            c.args(["--header", "Content-Type: application/json", "--data-binary", "@-"]);
+            c.arg(format!("{}/api/chat", ollama(std::env::var("OLLAMA_HOST").ok())));
+        }
     }
     Ok(c)
+}
+
+fn write(file: &Path, text: &str) -> Result<(), String> {
+    std::fs::write(file, text).map_err(|e| format!("The AI could not be set up: {e}"))
+}
+
+fn role_file() -> Result<PathBuf, String> {
+    let file = chats::private_dir(chats::state())?.join("role.md");
+    write(&file, &format!("{ROLE}\nUse no tools."))?;
+    Ok(file)
+}
+
+/// Where a tool runs: a folder with nothing of the person in it.
+fn folder(tool: Tool) -> Result<PathBuf, String> {
+    chats::private_dir(chats::state().join(if tool == Tool::Gemini { "gemini" } else { "empty" }))
+}
+
+/// What Codex can do besides talking. It refuses to start when told to turn
+/// off something its version does not have, so only what it lists is named.
+fn codex_off(list: &str) -> Result<Vec<&'static str>, String> {
+    const ALL: [&str; 17] = [
+        "shell_tool", "unified_exec", "apps", "plugins", "hooks", "image_generation", "view_image", "browser_use",
+        "computer_use", "tool_suggest", "sleep_tool", "goals", "multi_agent", "in_app_browser",
+        "skill_mcp_dependency_install", "workspace_dependencies", "model_catalog_lookup",
+    ];
+    let has = |name: &str| list.lines().any(|l| l.split_whitespace().next() == Some(name) && !l.contains(" removed "));
+    if !has("shell_tool") {
+        return Err("This version of Codex has no way to turn its commands off, so it is not used here. Update Codex.".into());
+    }
+    Ok(ALL.into_iter().filter(|name| has(name)).collect())
+}
+
+/// Where Ollama listens, from the same variable it reads itself.
+pub fn ollama(host: Option<String>) -> String {
+    let host = host.unwrap_or_default();
+    let (scheme, rest) = host.trim().trim_end_matches('/').split_once("://").unwrap_or(("http", host.trim()));
+    let rest = rest.trim_end_matches('/');
+    // these mean "every address" to the service and nothing to who calls it
+    let rest = if rest.is_empty() { "127.0.0.1".into() } else { rest.replace("0.0.0.0", "127.0.0.1").replace("[::]", "[::1]") };
+    let port = if rest.rsplit(']').next().is_some_and(|r| r.contains(':')) { "" } else { ":11434" };
+    format!("{scheme}://{rest}{port}")
 }
 
 /// Grok in a box: the system to read, its own sign-in, and the internet. The
@@ -177,13 +277,17 @@ fn boxed() -> Result<Command, String> {
 }
 
 /// What goes to the tool on stdin.
-fn input(tool: Tool, prompt: &str) -> String {
-    if tool != Tool::Antigravity {
-        return prompt.into();
+fn input(ai: &Ai, prompt: &str) -> String {
+    // for those with no place of its own for the role
+    let text = || format!("{ROLE}\nUse none of your tools: they are all off.\n\n{prompt}");
+    match ai.tool {
+        Tool::Antigravity => format!("{}\n", json!({"event": "user", "message": {"role": "user", "content": text()}})),
+        Tool::Copilot => text(),
+        // it would keep only the last 4096 tokens, which Toren's guide can fill
+        Tool::Ollama => json!({"model": ai.model, "stream": true, "options": {"num_ctx": 8192}, "messages": [
+            {"role": "system", "content": ROLE}, {"role": "user", "content": prompt}]}).to_string(),
+        _ => prompt.into(),
     }
-    // it has no place of its own for the role
-    let text = format!("{ROLE}\nUse none of your tools: they are all off.\n\n{prompt}");
-    format!("{}\n", json!({"event": "user", "message": {"role": "user", "content": text}}))
 }
 
 static CHILD: AtomicI32 = AtomicI32::new(0);
@@ -219,7 +323,7 @@ fn listen_for_stop() {
 }
 
 fn start(ai: &Ai, prompt: &str) -> Result<Child, String> {
-    let dir = chats::private_dir(chats::state().join("empty"))?;
+    let dir = folder(ai.tool)?;
     let me = std::process::id() as i32;
     let mut c = command(ai)?;
     c.current_dir(dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
@@ -241,7 +345,7 @@ fn start(ai: &Ai, prompt: &str) -> Result<Child, String> {
     CHILD.store(child.id() as i32, Ordering::SeqCst);
     // on stdin and not as an argument, which every user of the computer can read
     let mut stdin = child.stdin.take().expect("piped");
-    let prompt = input(ai.tool, prompt);
+    let prompt = input(ai, prompt);
     std::thread::spawn(move || stdin.write_all(prompt.as_bytes()));
     Ok(child)
 }
@@ -277,6 +381,17 @@ fn read(tool: Tool, line: &str) -> Event {
             let said = [&e["message"], &e["data"]["message"], &e["name"]].into_iter().find(|m| m.is_string());
             Event::Problem(said.map_or("unknown error".into(), text))
         }
+        (Tool::Codex, "item.completed") if v["item"]["type"] == "agent_message" => Event::Text(text(&v["item"]["text"])),
+        // its other errors are ones it gets over, such as a lost connection
+        (Tool::Codex, "turn.failed") => Event::Problem(text(&v["error"]["message"])),
+        (Tool::Gemini, "message") if v["role"] == "assistant" => Event::Text(text(&v["content"])),
+        (Tool::Gemini, "result") if v["status"] == "error" => Event::Problem(text(&v["error"]["message"])),
+        (Tool::Copilot, "assistant.message_delta") => Event::Text(text(&v["data"]["deltaContent"])),
+        (Tool::Copilot, "model.call_final_result") if v["data"]["result"] != "success" => {
+            Event::Problem(text(&v["data"]["result"]))
+        }
+        (Tool::Ollama, _) if v["error"].is_string() => Event::Problem(text(&v["error"])),
+        (Tool::Ollama, _) => Event::Text(text(&v["message"]["content"])),
         _ => Event::Nothing,
     }
 }
@@ -286,13 +401,17 @@ fn plain(ai: &Ai, said: &str) -> String {
     let low = said.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
     let tool = ai.tool.name();
-    if ai.tool == Tool::OpenCode && has(&["free usage limit"]) {
+    if ai.tool == Tool::Ollama && has(&["connect", "refused"]) {
+        "Ollama is not running. Start it in a terminal with: ollama serve".into()
+    } else if has(&["unexpected argument", "unknown option", "unknown argument", "unknown feature"]) {
+        format!("This version of {tool} does not fit this panel. Update {tool} and Toren, then try again.")
+    } else if ai.tool == Tool::OpenCode && has(&["free usage limit"]) {
         format!("OpenCode gives {} only to its own app, not to this panel. Choose another AI below.", models::name(ai.tool, &ai.model))
     } else if has(&["credit", "not included in", "payment", "402", "insufficient"]) {
         format!("{} costs extra in {tool}, and there is no credit left for it. Choose another AI below.", models::name(ai.tool, &ai.model))
     } else if has(&["limit", "quota", "429"]) {
         format!("The limit of {tool} is used up for now. Choose another AI below, or try again later.")
-    } else if has(&["log in", "login", "logged in", "api key", "unauthorized", "authentic", "401"]) {
+    } else if has(&["log in", "login", "logged in", "api key", "unauthorized", "authentic", "auth method", "401"]) {
         format!("You are not signed in to {tool}. Run {} in a terminal once and sign in.", ai.tool.program())
     } else if has(&["resolve", "enotfound", "econnrefused", "network", "connection error", "unable to connect", "fetch failed", "offline"]) {
         format!("{tool} cannot be reached. Is the internet on?")
@@ -333,10 +452,11 @@ pub fn ask(ai: &Ai, prompt: &str, mut say: impl FnMut(&str)) -> Answer {
     });
     let mut problem = None;
     let mut silent = false;
+    let silence = if ai.tool == Tool::Ollama { SILENCE_HERE } else { SILENCE };
     // where the part that is being said starts, and in how many pieces it came
     let (mut part, mut pieces) = (0, 0);
     loop {
-        match rx.recv_timeout(SILENCE) {
+        match rx.recv_timeout(silence) {
             Ok(line) => match read(ai.tool, &line) {
                 Event::Text(text) if !text.is_empty() => {
                     // Grok says a part once more in one piece when it is done with it
@@ -419,6 +539,31 @@ mod tests {
             assert!(after(&a, "--settings")[0].contains(kind), "{kind}");
         }
         assert!(!a.iter().any(|a| a.contains("skip-permissions")));
+    }
+
+    #[test]
+    fn codex_can_run_nothing() {
+        let list = "shell_tool   stable  true\nview_image  stable  true\ngoals  removed  false\nnew_thing stable true\n";
+        assert_eq!(codex_off(list).unwrap(), ["shell_tool", "view_image"]);
+        assert!(codex_off("apps stable true\n").is_err() && codex_off("").is_err());
+    }
+
+    #[test]
+    fn copilot_and_gemini_have_no_tools() {
+        assert!(args(Tool::Copilot).contains(&"--available-tools=".to_string()));
+        let a = args(Tool::Gemini);
+        assert!(!after(&a, "--admin-policy").is_empty() && after(&a, "--allowed-mcp-server-names") == ["none"]);
+        for tool in [Tool::Copilot, Tool::Gemini] {
+            assert!(!args(tool).iter().any(|a| a.contains("yolo") || a.contains("allow-all")));
+        }
+    }
+
+    #[test]
+    fn ollama_is_found_where_it_listens() {
+        for (host, wanted) in [("", "http://127.0.0.1:11434"), ("0.0.0.0", "http://127.0.0.1:11434"),
+            ("0.0.0.0:99", "http://127.0.0.1:99"), ("https://box.lan:1/", "https://box.lan:1"), ("[::1]", "http://[::1]:11434")] {
+            assert_eq!(ollama(Some(host.into())), wanted);
+        }
     }
 
     #[test]

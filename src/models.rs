@@ -12,7 +12,7 @@ const DAY: u64 = 24 * 60 * 60;
 /// Claude Code cannot list its models. These names always mean the newest one.
 const CLAUDE: [&str; 4] = ["haiku", "sonnet", "opus", "fable"];
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -50,7 +50,7 @@ pub fn name(tool: Tool, model: &str) -> String {
     if out.is_empty() { model.into() } else { out }
 }
 
-fn capital(word: &str) -> String {
+pub fn capital(word: &str) -> String {
     let mut chars = word.chars();
     chars.next().map_or(String::new(), |c| c.to_uppercase().chain(chars).collect())
 }
@@ -66,6 +66,8 @@ fn note(tool: Tool, model: &str) -> &'static str {
         Tool::OpenCode if elsewhere(model) => "Only in OpenCode itself",
         Tool::OpenCode if model.starts_with("openrouter/") => "Uses OpenRouter credit",
         Tool::Grok if !model.starts_with("grok") && !model.starts_with("composer") => "May need Grok credit",
+        Tool::Ollama if model.ends_with("cloud") => "Online, needs an Ollama account",
+        Tool::Ollama => "On this laptop",
         _ => "",
     }
 }
@@ -74,14 +76,20 @@ fn entry(tool: Tool, model: &str, name: &str) -> Value {
     json!({"id": format!("{}:{model}", tool.id()), "tool": tool.name(), "name": name, "note": note(tool, model)})
 }
 
-fn output(tool: Tool, args: &[&str]) -> String {
-    Command::new("timeout")
-        .args(["20", tool.program()])
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_or(String::new(), |o| String::from_utf8_lossy(&o.stdout).into_owned())
+fn run(tool: Tool, args: &[&str]) -> Option<std::process::Output> {
+    let dir = chats::private_dir(chats::state().join("empty")).ok()?;
+    Command::new("timeout").args(["20", tool.program()]).args(args).current_dir(dir).stdin(Stdio::null()).output().ok()
+}
+
+pub fn output(tool: Tool, args: &[&str]) -> String {
+    run(tool, args).map_or(String::new(), |o| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+/// Its answer, or else its complaint.
+pub fn said(tool: Tool, args: &[&str]) -> String {
+    run(tool, args).map_or(String::new(), |o| {
+        String::from_utf8_lossy(if o.stdout.is_empty() { &o.stderr } else { &o.stdout }).into_owned()
+    })
 }
 
 fn offered(tool: Tool) -> Vec<Value> {
@@ -108,6 +116,49 @@ fn offered(tool: Tool) -> Vec<Value> {
                 .collect();
             all.sort_by_key(|m| !note(tool, m).is_empty());
             all.iter().map(|m| entry(tool, m, &name(tool, m))).collect()
+        }
+        Tool::Codex => {
+            let all: Value = serde_json::from_str(&output(tool, &["debug", "models"])).unwrap_or_default();
+            let all = all["models"].as_array().cloned().unwrap_or_default();
+            named(tool, all.iter().filter(|m| m["visibility"] == "list"), "slug", "display_name")
+        }
+        Tool::Gemini => {
+            let all: Value = serde_json::from_str(&output(tool, &["models", "--output-format", "json"])).unwrap_or_default();
+            named(tool, all.as_array().into_iter().flatten(), "id", "displayName")
+        }
+        Tool::Copilot => {
+            let all = crate::rpc::copilot(&["models.list"]).pop().unwrap_or_default();
+            let mut all = named(tool, all["models"].as_array().into_iter().flatten(), "id", "name");
+            if !all.iter().any(|a| a["id"] == "copilot:auto") {
+                all.insert(0, entry(tool, "auto", "Auto"));
+            }
+            all
+        }
+        Tool::Ollama => output(tool, &["list"])
+            .lines()
+            .skip(1)
+            .filter_map(|l| l.split_whitespace().next())
+            .map(|m| entry(tool, m, &name(tool, m)))
+            .collect(),
+    }
+}
+
+fn named<'a>(tool: Tool, all: impl Iterator<Item = &'a Value>, id: &str, label: &str) -> Vec<Value> {
+    all.filter_map(|m| {
+        let id = m[id].as_str()?;
+        // a name that is only the id again reads better taken apart
+        let label = m[label].as_str().filter(|l| *l != id).map_or_else(|| name(tool, id), Into::into);
+        Some(entry(tool, id, &label))
+    })
+    .collect()
+}
+
+/// Saves it whole or not at all.
+pub fn keep(name: &str, what: &Value) {
+    if let Ok(dir) = chats::private_dir(chats::state()) {
+        let part = dir.join(format!("{name}.{}.part", std::process::id()));
+        if std::fs::write(&part, what.to_string()).is_ok() {
+            let _ = std::fs::rename(part, dir.join(name));
         }
     }
 }
@@ -151,12 +202,7 @@ pub fn ask_all() -> Value {
         all.extend(answer);
     }
     let all = json!({"time": now(), "ais": all});
-    if let Ok(dir) = chats::private_dir(chats::state()) {
-        let part = dir.join(format!("ais.{}.part", std::process::id()));
-        if std::fs::write(&part, all.to_string()).is_ok() {
-            let _ = std::fs::rename(part, dir.join("ais.json"));
-        }
-    }
+    keep("ais.json", &all);
     json!({"ais": all["ais"], "old": false})
 }
 

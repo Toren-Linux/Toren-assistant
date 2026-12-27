@@ -59,3 +59,19 @@ function ago(time, now) {
     var days = Math.floor(min / 1440);
     return days === 1 ? "yesterday" : days + " days ago";
 }
+
+// What is left of a limit. Less than one percent is not nothing.
+function left(used) {
+    var n = 100 - used;
+    return n <= 0 ? "Used up" : n < 1 ? "Under 1% left" : Math.floor(n + 0.01) + "% left";
+}
+
+// When a limit is new again: Claude Code says it in words, the others as a time.
+function resets(limit) {
+    if (limit.when) return "New on " + limit.when;
+    var d = limit.resets ? new Date(limit.resets) : null;
+    if (!d || isNaN(d)) return "";
+    var month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
+    var min = d.getMinutes();
+    return "New on " + month + " " + d.getDate() + ", " + (d.getHours() % 12 || 12) + ":" + (min < 10 ? "0" : "") + min + (d.getHours() < 12 ? "am" : "pm");
+}

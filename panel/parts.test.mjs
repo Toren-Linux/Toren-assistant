@@ -28,3 +28,10 @@ test("a search looks in every tool", () => {
     assert.equal(c.search(ais, " opus claude", "Grok").length, 2);
     assert.equal(c.search(ais, "opus grok", "").length, 1);
 });
+test("a limit says what is left and when it is new", () => {
+    assert.deepEqual([0, 0.17, 33, 99.5, 100].map(c.left), ["100% left", "99% left", "67% left", "Under 1% left", "Used up"]);
+    assert.equal(c.resets({ when: "Dec 27, 5:40pm" }), "New on Dec 27, 5:40pm");
+    assert.equal(c.resets({ resets: new Date(2027, 0, 1, 0, 5).getTime() }), "New on Jan 1, 12:05am");
+    assert.equal(c.resets({ resets: new Date(2027, 0, 1, 13, 30).toISOString() }), "New on Jan 1, 1:30pm");
+    for (const none of [{}, { resets: null }, { resets: "x" }]) assert.equal(c.resets(none), "");
+});

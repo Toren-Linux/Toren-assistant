@@ -123,6 +123,51 @@ fn antigravity_gets_its_own_kind_of_question() {
 }
 
 #[test]
+fn codex_answers_with_its_commands_off() {
+    let b = boxed("codex", "", "");
+    tool(&b.0, "codex", "[ \"$1\" = features ] && { echo 'shell_tool stable true'; echo 'apps stable true'; exit; }\n\
+        echo \"$@\" >$T/args; cat >$T/asked\n\
+        echo '{\"type\":\"error\",\"message\":\"Reconnecting 1/5\"}'\n\
+        echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Hi\"}}'");
+    let out = lines(run(&b.0, &["ask", "codex:gpt-9"], "Hello"));
+    assert_eq!((&out[1]["text"], &out[2]["type"]), (&"Hi".into(), &"done".into()));
+    let args = std::fs::read_to_string(b.0.join("args")).unwrap();
+    for wanted in ["--disable shell_tool", "--disable apps", "--sandbox read-only", "--ignore-user-config"] {
+        assert!(args.contains(wanted), "{wanted}: {args}");
+    }
+    // one that cannot turn its commands off is not asked at all
+    std::fs::remove_file(b.0.join("asked")).unwrap();
+    tool(&b.0, "codex", "[ \"$1\" = features ] && exit; cat >$T/asked");
+    let out = lines(run(&b.0, &["ask", "codex:gpt-9"], "Hello"));
+    assert!(out[1]["text"].as_str().unwrap().contains("Update Codex") && !b.0.join("asked").exists());
+}
+
+#[test]
+fn ollama_says_when_it_is_not_running() {
+    let b = boxed("ollama", "", "");
+    tool(&b.0, "ollama", "printf 'NAME  ID  SIZE\\nqwen3:4b  a1  2 GB\\ngpt-oss:120b-cloud  b2  -\\n'");
+    let ais = lines(run(&b.0, &["ais", "new"], "")).remove(0)["ais"].to_string();
+    assert!(ais.contains("ollama:qwen3:4b") && ais.contains("On this laptop") && ais.contains("needs an Ollama account"), "{ais}");
+    tool(&b.0, "curl", "cat >$T/asked; echo '{\"message\":{\"content\":\"Hi\"}}'");
+    assert_eq!(lines(run(&b.0, &["ask", "ollama:qwen3:4b"], "Hello"))[1]["text"], "Hi");
+    let asked: Value = serde_json::from_str(&std::fs::read_to_string(b.0.join("asked")).unwrap()).unwrap();
+    assert_eq!(asked["model"], "qwen3:4b");
+    assert!(asked["messages"][1]["content"].as_str().unwrap().ends_with("Hello"));
+    tool(&b.0, "curl", "echo 'curl: (7) Failed to connect to 127.0.0.1 port 11434' >&2; exit 7");
+    assert!(lines(run(&b.0, &["ask", "ollama:qwen3:4b"], "Hello"))[1]["text"].as_str().unwrap().contains("ollama serve"));
+}
+
+#[test]
+fn what_is_left_is_kept_for_the_next_time() {
+    let b = boxed("usage", "echo '{\"result\":\"Current session: 6% used · resets Dec 27, 5:40pm (Asia/Kolkata)\"}'", "");
+    assert_eq!(lines(run(&b.0, &["usage"], ""))[0]["time"], 0);
+    let new = lines(run(&b.0, &["usage", "new"], "")).remove(0);
+    let claude = new["usage"].as_array().unwrap().iter().find(|u| u["program"] == "claude").unwrap();
+    assert_eq!(claude["limits"][0]["used"], 6.0);
+    assert_eq!(lines(run(&b.0, &["usage"], ""))[0], new);
+}
+
+#[test]
 fn grok_sees_none_of_the_files() {
     let works = Command::new("bwrap").args(["--ro-bind", "/", "/", "--unshare-all", "true"]).status();
     if !works.is_ok_and(|s| s.success()) {

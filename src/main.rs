@@ -4,7 +4,9 @@
 mod ai;
 mod chats;
 mod models;
+mod rpc;
 mod skills;
+mod usage;
 
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -13,6 +15,7 @@ const HELP: &str = "toren-assistant: chat with the AI tools on this computer
 
   toren-assistant                     Open the panel, or close it
   toren-assistant ais [new]           The AIs that can be used, as last seen or asked anew
+  toren-assistant usage [new]         How much of each AI is left, as last seen or asked anew
   toren-assistant ask AI [CHAT]       Ask what comes in on stdin, in a new chat or in CHAT.
                                       AI is a tool and its model, such as claude:haiku
   toren-assistant guide               The parts of Toren's guide for the question on stdin
@@ -37,6 +40,14 @@ fn main() {
         }
         ["ais", "new"] => {
             emit(models::ask_all());
+            Ok(())
+        }
+        ["usage"] => {
+            emit(usage::saved());
+            Ok(())
+        }
+        ["usage", "new"] => {
+            emit(usage::ask_all());
             Ok(())
         }
         ["ask", ai] => ask(ai, None),
@@ -113,12 +124,13 @@ fn ask(ai: &str, chat: Option<&str>) -> Result<(), String> {
 }
 
 /// The panel is part of the program, so that the two always fit together.
-const PANEL: [(&str, &str); 7] = [
+const PANEL: [(&str, &str); 8] = [
     ("Chat.qml", include_str!("../panel/Chat.qml")),
     ("Icon.qml", include_str!("../panel/Icon.qml")),
     ("Look.qml", include_str!("../panel/Look.qml")),
     ("Message.qml", include_str!("../panel/Message.qml")),
     ("Orb.qml", include_str!("../panel/Orb.qml")),
+    ("Limits.qml", include_str!("../panel/Limits.qml")),
     ("parts.js", include_str!("../panel/parts.js")),
     ("shell.qml", include_str!("../panel/shell.qml")),
 ];

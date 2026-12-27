@@ -19,7 +19,7 @@ Rectangle {
     readonly property var tools: ais.map(a => a.tool).filter((t, i, all) => all.indexOf(t) === i)
     readonly property var offered: Parts.search(ais, find.text, tool)
     property var history: []
-    property string view: "chat"      // chat, history, ais
+    property string view: "chat"      // chat, limits, history, ais
     readonly property bool empty: messages.count === 0
     readonly property bool ready: ais.some(Parts.answers)   // there is an AI that can answer
     onViewChanged: {
@@ -186,9 +186,34 @@ Rectangle {
         Orb { id: face; anchors { left: parent.left; leftMargin: 18; verticalCenter: parent.verticalCenter } busy: chat.busy }
         Text {
             anchors { left: face.right; leftMargin: 11; verticalCenter: parent.verticalCenter }
-            text: chat.view === "history" ? "Chats" : chat.view === "ais" ? "Choose an AI" : chat.waiting ? "Thinking" : chat.busy ? "Answering" : "Toren"
+            text: chat.view === "history" ? "Chats" : chat.view === "limits" ? "Toren" : chat.view === "ais" ? "Choose an AI" : chat.waiting ? "Thinking" : chat.busy ? "Answering" : "Toren"
             color: Look.ink
             font.pixelSize: 14; font.weight: Font.DemiBold
+        }
+        Rectangle {
+            anchors.centerIn: parent
+            width: tabs.width + 6; height: 32; radius: 16
+            color: Look.fill
+            Row {
+                id: tabs
+                anchors.centerIn: parent
+                Repeater {
+                    model: [{ name: "Chat", view: "chat" }, { name: "Limits", view: "limits" }]
+                    Rectangle {
+                        id: top
+                        required property var modelData
+                        readonly property bool on: (chat.view === "limits") === (modelData.view === "limits")
+                        width: 74; height: 26; radius: 13
+                        color: on ? Qt.alpha(Look.accent, 0.2) : topArea.containsMouse ? Look.fillHover : "transparent"
+                        Behavior on color { ColorAnimation { duration: 120 } }
+                        Text { anchors.centerIn: parent; text: top.modelData.name; color: top.on ? Look.ink : Look.dim; font.pixelSize: 13 }
+                        MouseArea {
+                            id: topArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: { chat.view = top.modelData.view; input.forceActiveFocus(); }
+                        }
+                    }
+                }
+            }
         }
         Row {
             anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
@@ -228,7 +253,7 @@ Rectangle {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 lineHeight: 1.25
-                text: "This panel uses the AI tools on your computer. Open OpenCode, type /connect and sign in to a provider. OpenRouter has free models. Or install Claude Code, Antigravity or Grok and sign in there."
+                text: "This panel uses the AI tools on your computer. Open OpenCode, type /connect and sign in to a provider. OpenRouter has free models. Or install Claude Code, Codex, Antigravity, Gemini CLI, Copilot or Grok and sign in there. Ollama runs without an account."
                 color: Look.dim; font.pixelSize: 13
             }
             Row {
@@ -351,6 +376,13 @@ Rectangle {
             }
         }
 
+        // ── what is left ──
+        Limits {
+            anchors.fill: parent
+            visible: chat.view === "limits"
+            program: chat.program
+        }
+
         // ── the AIs ──
         Item {
             id: picker
@@ -376,9 +408,9 @@ Rectangle {
                     Text { visible: find.length === 0; text: "Search " + chat.ais.length + " models"; color: Qt.alpha(Look.dim, 0.7); font.pixelSize: 14 }
                 }
             }
-            Row {
+            Flow {
                 id: toolRow
-                anchors { left: parent.left; top: findBox.bottom; topMargin: 10 }
+                anchors { left: parent.left; right: parent.right; top: findBox.bottom; topMargin: 10 }
                 spacing: 6
                 Repeater {
                     model: chat.tools
