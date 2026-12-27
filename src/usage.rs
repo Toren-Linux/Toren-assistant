@@ -2,7 +2,7 @@
 //! costs nothing; their keys and sign-ins are never read here.
 
 use crate::ai::{self, Tool, TOOLS};
-use crate::{chats, models, rpc};
+use crate::{chats, models, own, rpc};
 use serde_json::{json, Value};
 
 fn percent(v: f64) -> f64 {
@@ -203,6 +203,8 @@ fn of(tool: Tool) -> Value {
             &models::output(tool, &["auth", "list", "--standalone"]),
         ),
         Tool::Gemini => note("It does not say here. Open Gemini CLI and type /stats."),
+        // asked in ask_all, one by one
+        Tool::Own => Value::Null,
         Tool::Ollama => note(if ai::ollama(None) == ai::ollama(std::env::var("OLLAMA_HOST").ok()) {
             "No limit: it runs on this laptop."
         } else {
@@ -222,8 +224,10 @@ pub fn saved() -> Value {
 
 pub fn ask_all() -> Value {
     let asked: Vec<_> =
-        TOOLS.into_iter().filter(|t| t.here()).map(|tool| std::thread::spawn(move || of(tool))).collect();
-    let all: Vec<Value> = asked.into_iter().filter_map(|a| a.join().ok()).collect();
+        TOOLS.into_iter().filter(|t| t.here() && *t != Tool::Own).map(|tool| std::thread::spawn(move || of(tool))).collect();
+    let own = std::thread::spawn(own::usage);
+    let mut all: Vec<Value> = asked.into_iter().filter_map(|a| a.join().ok()).collect();
+    all.extend(own.join().unwrap_or_default());
     let all = json!({"time": models::now() * 1000, "usage": all});
     models::keep("usage.json", &all);
     all

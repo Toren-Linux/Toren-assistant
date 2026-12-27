@@ -4,6 +4,7 @@
 mod ai;
 mod chats;
 mod models;
+mod own;
 mod rpc;
 mod skills;
 mod usage;
@@ -18,6 +19,10 @@ const HELP: &str = "toren-assistant: chat with the AI tools on this computer
   toren-assistant usage [new]         How much of each AI is left, as last seen or asked anew
   toren-assistant ask AI [CHAT]       Ask what comes in on stdin, in a new chat or in CHAT.
                                       AI is a tool and its model, such as claude:haiku
+  toren-assistant connect             Connect an API or a local AI, given on stdin as JSON
+                                      with name, address and key
+  toren-assistant connections         What is connected, without the keys
+  toren-assistant disconnect ID       Remove one and its key
   toren-assistant guide               The parts of Toren's guide for the question on stdin
   toren-assistant chats               The saved chats, newest first
   toren-assistant chat CHAT           One saved chat
@@ -58,6 +63,12 @@ fn main() {
             print!("{}", skills::about(&question, ""));
             Ok(())
         }
+        ["connect"] => own::connect().map(emit),
+        ["connections"] => {
+            emit(own::list());
+            Ok(())
+        }
+        ["disconnect", id] => own::disconnect(id),
         ["chats"] => {
             emit(json!(chats::list()));
             Ok(())
@@ -124,8 +135,9 @@ fn ask(ai: &str, chat: Option<&str>) -> Result<(), String> {
 }
 
 /// The panel is part of the program, so that the two always fit together.
-const PANEL: [(&str, &str); 8] = [
+const PANEL: [(&str, &str); 9] = [
     ("Chat.qml", include_str!("../panel/Chat.qml")),
+    ("Connect.qml", include_str!("../panel/Connect.qml")),
     ("Icon.qml", include_str!("../panel/Icon.qml")),
     ("Look.qml", include_str!("../panel/Look.qml")),
     ("Message.qml", include_str!("../panel/Message.qml")),

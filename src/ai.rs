@@ -1,7 +1,7 @@
 //! The AI tools. Each runs once for each answer, in an empty folder, with all
 //! of its own tools off: it can talk and nothing else.
 
-use crate::{chats, models};
+use crate::{chats, models, own};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
@@ -37,10 +37,13 @@ pub enum Tool {
     Gemini,
     Copilot,
     Ollama,
+    /// What the person connected: see own.rs.
+    Own,
 }
 
-pub const TOOLS: [Tool; 8] = [
+pub const TOOLS: [Tool; 9] = [
     Tool::Claude, Tool::OpenCode, Tool::Antigravity, Tool::Grok, Tool::Codex, Tool::Gemini, Tool::Copilot, Tool::Ollama,
+    Tool::Own,
 ];
 
 impl Tool {
@@ -57,6 +60,7 @@ impl Tool {
             Tool::Gemini => "gemini",
             Tool::Copilot => "copilot",
             Tool::Ollama => "ollama",
+            Tool::Own => "own",
         }
     }
     pub fn name(self) -> &'static str {
@@ -69,9 +73,13 @@ impl Tool {
             Tool::Gemini => "Gemini CLI",
             Tool::Copilot => "Copilot",
             Tool::Ollama => "Ollama",
+            Tool::Own => "Your own",
         }
     }
     pub fn here(self) -> bool {
+        if self == Tool::Own {
+            return !own::all().is_empty();
+        }
         // Grok keeps some tools whatever it is told, so it only runs in a box
         find_program(self.program()).is_some() && (self != Tool::Grok || find_program("bwrap").is_some())
     }
@@ -85,7 +93,15 @@ pub struct Ai {
 
 impl Ai {
     pub fn name(&self) -> String {
-        format!("{} · {}", self.tool.name(), models::name(self.tool, &self.model))
+        format!("{} · {}", self.maker(), models::name(self.tool, &self.model))
+    }
+    /// The tool, or the connection of the person.
+    fn maker(&self) -> String {
+        let own = (self.tool == Tool::Own).then(|| own::split(&self.model)).flatten();
+        own.map_or_else(|| self.tool.name().into(), |(own, _)| own.name)
+    }
+    fn local(&self) -> bool {
+        self.tool == Tool::Ollama || self.tool == Tool::Own && own::split(&self.model).is_some_and(|(o, _)| own::here(&o.address))
     }
 }
 
@@ -188,10 +204,11 @@ fn command(ai: &Ai) -> Result<Command, String> {
         Tool::Ollama => {
             // a service on this computer, which has no tools to turn off
             c = Command::new("curl");
-            c.args(["--silent", "--show-error", "--no-buffer", "--noproxy", "*"]);
+            c.args(["-q", "--silent", "--show-error", "--no-buffer", "--noproxy", "*"]);
             c.args(["--header", "Content-Type: application/json", "--data-binary", "@-"]);
             c.arg(format!("{}/api/chat", ollama(std::env::var("OLLAMA_HOST").ok())));
         }
+        Tool::Own => c = own::asking(&own::split(model).ok_or("That connection is gone. Choose another AI below.")?.0),
     }
     Ok(c)
 }
@@ -285,6 +302,8 @@ fn input(ai: &Ai, prompt: &str) -> String {
         Tool::Copilot => text(),
         // it would keep only the last 4096 tokens, which Toren's guide can fill
         Tool::Ollama => json!({"model": ai.model, "stream": true, "options": {"num_ctx": 8192}, "messages": [
+            {"role": "system", "content": ROLE}, {"role": "user", "content": prompt}]}).to_string(),
+        Tool::Own => json!({"model": own::split(&ai.model).map_or("", |(_, model)| model), "stream": true, "messages": [
             {"role": "system", "content": ROLE}, {"role": "user", "content": prompt}]}).to_string(),
         _ => prompt.into(),
     }
@@ -396,11 +415,49 @@ fn read(tool: Tool, line: &str) -> Event {
     }
 }
 
+/// An API answers in lines that start with "data:". Anything else is a
+/// complaint, whose number comes at the very end.
+fn read_own(line: &str, rest: &mut String) -> Event {
+    let said = |v: &Value| {
+        // Google puts it in a list
+        let v = v.get(0).unwrap_or(v);
+        let texts = [&v["error"]["message"], &v["error"], &v["message"], &v["detail"]];
+        texts.into_iter().find_map(|t| t.as_str()).map(String::from)
+    };
+    if let Some(data) = line.strip_prefix("data:") {
+        let v: Value = serde_json::from_str(data.trim()).unwrap_or_default();
+        return match said(&v) {
+            Some(problem) => Event::Problem(problem),
+            None => Event::Text(v["choices"][0]["delta"]["content"].as_str().unwrap_or("").into()),
+        };
+    }
+    if let Some(code) = line.strip_prefix("http:").and_then(|c| c.trim().parse::<u16>().ok()) {
+        let v = serde_json::from_str(rest).unwrap_or_default();
+        return match code {
+            0 | 200..=299 => said(&v).map_or(Event::Nothing, Event::Problem),
+            _ => Event::Problem(format!("{code} {}", said(&v).unwrap_or_default())),
+        };
+    }
+    if rest.len() < 100_000 {
+        rest.push_str(line);
+        rest.push('\n');
+    }
+    Event::Nothing
+}
+
 /// What went wrong, for somebody who does not know the tools.
 fn plain(ai: &Ai, said: &str) -> String {
     let low = said.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
-    let tool = ai.tool.name();
+    let tool = ai.maker();
+    if ai.tool == Tool::Own {
+        if has(&["failed to connect", "couldn't connect", "could not connect", "refused"]) && ai.local() {
+            return format!("{tool} is not running. Start it and its server, then ask again.");
+        }
+        if low.starts_with("401") || low.starts_with("403") {
+            return format!("{tool} did not accept your key. Connect it once more with a new one.");
+        }
+    }
     if ai.tool == Tool::Ollama && has(&["connect", "refused"]) {
         "Ollama is not running. Start it in a terminal with: ollama serve".into()
     } else if has(&["unexpected argument", "unknown option", "unknown argument", "unknown feature"]) {
@@ -452,12 +509,13 @@ pub fn ask(ai: &Ai, prompt: &str, mut say: impl FnMut(&str)) -> Answer {
     });
     let mut problem = None;
     let mut silent = false;
-    let silence = if ai.tool == Tool::Ollama { SILENCE_HERE } else { SILENCE };
+    let mut rest = String::new();
+    let silence = if ai.local() { SILENCE_HERE } else { SILENCE };
     // where the part that is being said starts, and in how many pieces it came
     let (mut part, mut pieces) = (0, 0);
     loop {
         match rx.recv_timeout(silence) {
-            Ok(line) => match read(ai.tool, &line) {
+            Ok(line) => match if ai.tool == Tool::Own { read_own(&line, &mut rest) } else { read(ai.tool, &line) } {
                 Event::Text(text) if !text.is_empty() => {
                     // Grok says a part once more in one piece when it is done with it
                     if ai.tool == Tool::Grok && pieces > 1 && answer.text[part..] == text {
@@ -564,6 +622,27 @@ mod tests {
             ("0.0.0.0:99", "http://127.0.0.1:99"), ("https://box.lan:1/", "https://box.lan:1"), ("[::1]", "http://[::1]:11434")] {
             assert_eq!(ollama(Some(host.into())), wanted);
         }
+    }
+
+    #[test]
+    fn an_api_is_understood() {
+        let heard = |lines: &[&str]| {
+            let (mut rest, mut out) = (String::new(), String::new());
+            for line in lines {
+                match read_own(line, &mut rest) {
+                    Event::Text(t) => out.push_str(&t),
+                    Event::Problem(p) => out.push_str(&format!("!{p}")),
+                    Event::Nothing => {}
+                }
+            }
+            out
+        };
+        let say = r#"data: {"choices":[{"delta":{"content":"Hi"}}]}"#;
+        assert_eq!(heard(&[": OPENROUTER PROCESSING", "", say, r#"data: {"choices":[{"delta":{"reasoning_content":"hm","content":null}}]}"#, "data: [DONE]", "http:200"]), "Hi");
+        assert_eq!(heard(&["{", r#""error": {"message": "No such model"}"#, "}", "http:404"]), "!404 No such model");
+        assert_eq!(heard(&[r#"[{"error": {"message": "Bad key"}}]"#, "http:400"]), "!400 Bad key");
+        assert_eq!(heard(&[say, r#"data: {"error":{"message":"Overloaded"}}"#]), "Hi!Overloaded");
+        assert_eq!(heard(&["<html>", "http:502"]), "!502 ");
     }
 
     #[test]

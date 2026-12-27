@@ -35,3 +35,7 @@ test("a limit says what is left and when it is new", () => {
     assert.equal(c.resets({ resets: new Date(2027, 0, 1, 13, 30).toISOString() }), "New on Jan 1, 1:30pm");
     for (const none of [{}, { resets: null }, { resets: "x" }]) assert.equal(c.resets(none), "");
 });
+test("only programs on this computer go without https", () => {
+    for (const p of c.places) assert.ok(p.address === "" || p.address.startsWith(p.keys ? "https://" : "http://127.0.0.1:"), p.name);
+    for (const p of c.places) assert.ok(!p.keys || c.isWeb(p.keys));
+});

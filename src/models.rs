@@ -2,7 +2,7 @@
 //! answer is kept and shown at once.
 
 use crate::ai::{Tool, TOOLS};
-use crate::chats;
+use crate::{chats, own};
 use serde_json::{json, Value};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -140,7 +140,38 @@ fn offered(tool: Tool) -> Vec<Value> {
             .filter_map(|l| l.split_whitespace().next())
             .map(|m| entry(tool, m, &name(tool, m)))
             .collect(),
+        Tool::Own => own::offered()
+            .into_iter()
+            .flat_map(|one| one.unwrap_or_else(|id| known(&read()).into_iter().filter(|a| of(a, &format!("own:{id}/"))).collect()))
+            .collect(),
     }
+}
+
+fn read() -> Value {
+    let saved = std::fs::read_to_string(chats::state().join("ais.json")).unwrap_or_default();
+    serde_json::from_str(&saved).unwrap_or(Value::Null)
+}
+
+fn known(saved: &Value) -> Vec<Value> {
+    saved["ais"].as_array().cloned().unwrap_or_default()
+}
+
+fn of(ai: &Value, start: &str) -> bool {
+    ai["id"].as_str().is_some_and(|id| id.starts_with(start))
+}
+
+/// Puts these models in the place of what the connection had.
+pub fn replace(id: &str, new: &[Value]) {
+    let mut saved = read();
+    let mut all = known(&saved);
+    all.retain(|a| !of(a, &format!("own:{id}/")));
+    all.extend_from_slice(new);
+    if !saved.is_object() {
+        // the other tools were never asked: that is still to do
+        saved = json!({"time": 0});
+    }
+    saved["ais"] = json!(all);
+    keep("ais.json", &saved);
 }
 
 fn named<'a>(tool: Tool, all: impl Iterator<Item = &'a Value>, id: &str, label: &str) -> Vec<Value> {
@@ -165,13 +196,12 @@ pub fn keep(name: &str, what: &Value) {
 
 /// What was offered last time, without the tools that are gone by now.
 pub fn saved() -> Value {
-    let saved = std::fs::read_to_string(chats::state().join("ais.json")).unwrap_or_default();
-    let mut saved: Value = serde_json::from_str(&saved).unwrap_or(Value::Null);
+    let mut saved = read();
     let old = saved["time"].as_u64().is_none_or(|t| now().saturating_sub(t) > DAY);
     let mut all = Vec::new();
     let mut unknown = false;
     for tool in TOOLS.into_iter().filter(|t| t.here()) {
-        let known = saved["ais"].as_array_mut().into_iter().flatten().filter(|a| a["tool"] == tool.name());
+        let known = saved["ais"].as_array_mut().into_iter().flatten().filter(|a| of(a, &format!("{}:", tool.id())));
         let before = all.len();
         all.extend(known.map(Value::take));
         if all.len() == before {
@@ -196,7 +226,7 @@ pub fn ask_all() -> Value {
         let mut answer = answer.join().unwrap_or_default();
         if answer.is_empty() {
             // no internet, say: what it had is still the best guess
-            let known = before["ais"].as_array_mut().into_iter().flatten().filter(|a| a["tool"] == tool.name());
+            let known = before["ais"].as_array_mut().into_iter().flatten().filter(|a| of(a, &format!("{}:", tool.id())));
             answer = known.map(Value::take).collect();
         }
         all.extend(answer);

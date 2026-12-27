@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [dev]
-    paths: [src/ai.rs, .github/workflows/ollama.yml]
+    paths: [src/ai.rs, src/own.rs, .github/workflows/ollama.yml]
 permissions:
   contents: read
 jobs:
@@ -22,6 +22,10 @@ jobs:
           target/debug/toren-assistant ais new | tee ais
           grep -q '"ollama:smollm2:135m"' ais
           echo "Say hello" | target/debug/toren-assistant ask ollama:smollm2:135m | tee out
+          grep -q '"type":"delta"' out && tail -1 out | grep -q '"type":"done"'
+          # the same model once more, as an API that was added by hand
+          echo '{"name":"Mine","address":"127.0.0.1:11434"}' | target/debug/toren-assistant connect
+          echo "Say hello" | target/debug/toren-assistant ask own:mine/smollm2:135m | tee out
           grep -q '"type":"delta"' out && tail -1 out | grep -q '"type":"done"'
           sudo systemctl stop ollama
           ! echo "Say hello" | target/debug/toren-assistant ask ollama:smollm2:135m | tee out

@@ -75,3 +75,18 @@ function resets(limit) {
     var min = d.getMinutes();
     return "New on " + month + " " + d.getDate() + ", " + (d.getHours() % 12 || 12) + ":" + (min < 10 ? "0" : "") + min + (d.getHours() < 12 ? "am" : "pm");
 }
+
+// Where an AI can come from. With "keys" it is a company, and that is where
+// the person gets a key; without, a program on this computer.
+var places = [
+    { name: "OpenRouter", address: "https://openrouter.ai/api/v1", keys: "https://openrouter.ai/settings/keys", about: "Many AIs with one key. Models marked Free cost nothing." },
+    { name: "Google Gemini", address: "https://generativelanguage.googleapis.com/v1beta/openai", keys: "https://aistudio.google.com/apikey", about: "Google may let you use some models free, up to a limit." },
+    { name: "Groq", address: "https://api.groq.com/openai/v1", keys: "https://console.groq.com/keys", about: "Very quick answers from open models." },
+    { name: "Mistral", address: "https://api.mistral.ai/v1", keys: "https://console.mistral.ai/api-keys", about: "" },
+    { name: "DeepSeek", address: "https://api.deepseek.com/v1", keys: "https://platform.deepseek.com/api_keys", about: "Needs credit there." },
+    { name: "OpenAI", address: "https://api.openai.com/v1", keys: "https://platform.openai.com/api-keys", about: "Needs credit there. A ChatGPT plan is not part of it: use Codex for that." },
+    { name: "Claude API", address: "https://api.anthropic.com/v1", keys: "https://platform.claude.com/keys/api-keys", about: "Needs credit there. A Claude plan is not part of it: use Claude Code for that." },
+    { name: "LM Studio", address: "http://127.0.0.1:1234/v1", about: "Load a model in LM Studio and start its server in the Developer tab." },
+    { name: "llama.cpp", address: "http://127.0.0.1:8080/v1", about: "Start it first: llama-server -m model.gguf" },
+    { name: "Other", address: "", about: "Any AI that understands the OpenAI API. Leave the key empty if it needs none." }
+];

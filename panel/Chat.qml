@@ -19,7 +19,7 @@ Rectangle {
     readonly property var tools: ais.map(a => a.tool).filter((t, i, all) => all.indexOf(t) === i)
     readonly property var offered: Parts.search(ais, find.text, tool)
     property var history: []
-    property string view: "chat"      // chat, limits, history, ais
+    property string view: "chat"      // chat, limits, history, ais, connect
     readonly property bool empty: messages.count === 0
     readonly property bool ready: ais.some(Parts.answers)   // there is an AI that can answer
     onViewChanged: {
@@ -145,6 +145,7 @@ Rectangle {
     Process {
         id: lookup
         property bool done: false
+        property var then: null   // what was just connected, to show it
         running: true
         command: [chat.program, "ais"]
         stdout: StdioCollector {
@@ -153,6 +154,12 @@ Rectangle {
                 try { v = JSON.parse(text); } catch (e) { v = null; }
                 if (v && v.ais) chat.ais = v.ais;
                 lookup.done = true;
+                if (lookup.then) {
+                    chat.view = "ais";
+                    chat.tool = lookup.then.tool;
+                    aiList.positionViewAtBeginning();
+                    lookup.then = null;
+                }
                 // asking the tools takes seconds: the known ones show meanwhile
                 // and without an AI that can answer, the person may have just signed in
                 if (v && (v.old || !chat.ready) && !asked.running) asked.running = true;
@@ -186,7 +193,7 @@ Rectangle {
         Orb { id: face; anchors { left: parent.left; leftMargin: 18; verticalCenter: parent.verticalCenter } busy: chat.busy }
         Text {
             anchors { left: face.right; leftMargin: 11; verticalCenter: parent.verticalCenter }
-            text: chat.view === "history" ? "Chats" : chat.view === "limits" ? "Toren" : chat.view === "ais" ? "Choose an AI" : chat.waiting ? "Thinking" : chat.busy ? "Answering" : "Toren"
+            text: chat.view === "history" ? "Chats" : chat.view === "limits" ? "Toren" : chat.view === "ais" ? "Models" : chat.view === "connect" ? "Add an AI" : chat.waiting ? "Thinking" : chat.busy ? "Answering" : "Toren"
             color: Look.ink
             font.pixelSize: 14; font.weight: Font.DemiBold
         }
@@ -255,6 +262,14 @@ Rectangle {
                 lineHeight: 1.25
                 text: "This panel uses the AI tools on your computer. Open OpenCode, type /connect and sign in to a provider. OpenRouter has free models. Or install Claude Code, Codex, Antigravity, Gemini CLI, Copilot or Grok and sign in there. Ollama runs without an account."
                 color: Look.dim; font.pixelSize: 13
+            }
+            Rectangle {
+                visible: !chat.ready && lookup.done && !asked.running
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: ownText.implicitWidth + 32; height: 34; radius: 17
+                color: ownArea.containsMouse ? Qt.lighter(Look.accent, 1.12) : Look.accent
+                Text { id: ownText; anchors.centerIn: parent; text: "Add an AI with a key, or a local one"; color: Look.onAccent; font.pixelSize: 13; font.weight: Font.DemiBold }
+                MouseArea { id: ownArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: chat.view = "connect" }
             }
             Row {
                 visible: chat.ready
@@ -383,6 +398,15 @@ Rectangle {
             program: chat.program
         }
 
+        // ── one more AI ──
+        Connect {
+            anchors.fill: parent
+            visible: chat.view === "connect"
+            program: chat.program
+            onConnected: v => { lookup.then = v; lookup.running = true; }
+            onChanged: lookup.running = true
+        }
+
         // ── the AIs ──
         Item {
             id: picker
@@ -428,6 +452,19 @@ Rectangle {
                             onClicked: { find.clear(); chat.tool = tab.modelData; aiList.positionViewAtBeginning(); }
                         }
                     }
+                }
+                Rectangle {
+                    width: plus.width + 22; height: 30; radius: 15
+                    color: plusArea.containsMouse ? Look.fillHover : "transparent"
+                    border.color: Qt.alpha(Look.accent, 0.4)
+                    Row {
+                        id: plus
+                        anchors.centerIn: parent
+                        spacing: 4
+                        Text { anchors.verticalCenter: parent.verticalCenter; text: "add"; color: Look.accent; font.family: "Material Symbols Rounded"; font.pixelSize: 16 }
+                        Text { anchors.verticalCenter: parent.verticalCenter; text: "Add an AI"; color: Look.accent; font.pixelSize: 13 }
+                    }
+                    MouseArea { id: plusArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: chat.view = "connect" }
                 }
             }
             ListView {

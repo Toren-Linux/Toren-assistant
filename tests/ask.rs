@@ -157,6 +157,77 @@ fn ollama_says_when_it_is_not_running() {
     assert!(lines(run(&b.0, &["ask", "ollama:qwen3:4b"], "Hello"))[1]["text"].as_str().unwrap().contains("ollama serve"));
 }
 
+/// A pretend API on this computer: gives `pages` out by path, and tells what came in.
+fn api(pages: &'static [(&'static str, &'static str, &'static str)]) -> (u16, std::sync::mpsc::Receiver<String>) {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let mut from = BufReader::new(stream.try_clone().unwrap());
+            let (mut head, mut length) = (String::new(), 0);
+            while !head.ends_with("\r\n\r\n") && from.read_line(&mut head).unwrap_or(0) > 0 {}
+            for line in head.lines() {
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length: ") {
+                    length = n.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            std::io::Read::read_exact(&mut from, &mut body).unwrap();
+            let page = pages.iter().find(|(path, ..)| head.split(' ').nth(1) == Some(path));
+            let (status, text) = page.map_or(("404 No", ""), |(_, status, text)| (status, text));
+            write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).unwrap();
+            let _ = tx.send(head + &String::from_utf8(body).unwrap());
+        }
+    });
+    (port, rx)
+}
+
+const MODELS: &str = r#"{"object":"list","data":[{"id":"models/tiny-1"},{"id":"text-embed-1"}]}"#;
+
+#[test]
+fn an_api_is_connected_asked_and_forgotten() {
+    let (port, came) = api(&[("/v1/models", "200 OK", MODELS), ("/v1/chat/completions", "200 OK",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\ndata: [DONE]\n\n")]);
+    let b = boxed("own", "", "");
+    let said = lines(run(&b.0, &["connect"], &format!("{{\"name\":\"My AI\",\"address\":\"127.0.0.1:{port}\",\"key\":\"sk-hidden\"}}")));
+    assert_eq!((&said[0]["type"], &said[0]["ai"], &said[0]["models"]), (&"connected".into(), &"own:my-ai/tiny-1".into(), &1.into()));
+    assert!(came.recv().unwrap().contains("Authorization: Bearer sk-hidden"));
+
+    let ais = &lines(run(&b.0, &["ais"], ""))[0];
+    let mine = ais["ais"].as_array().unwrap().iter().find(|a| a["tool"] == "My AI").unwrap();
+    assert_eq!((&mine["name"], &mine["note"]), (&"Tiny 1".into(), &"On this laptop".into()));
+
+    let out = lines(run(&b.0, &["ask", "own:my-ai/tiny-1"], "Who are you?"));
+    assert_eq!((&out[2]["text"], &out[3]["type"]), (&"lo".into(), &"done".into()));
+    let asked = came.recv().unwrap();
+    assert!(asked.contains("Authorization: Bearer sk-hidden") && asked.contains(r#""model":"tiny-1""#) && asked.contains("Who are you?"), "{asked}");
+    let chat = lines(run(&b.0, &["chat", out[0]["chat"].as_str().unwrap()], "")).remove(0);
+    assert_eq!(chat["messages"][1]["ai"], "My AI · Tiny 1");
+
+    let key = b.0.join("state/toren-assistant/own/my-ai.key");
+    assert_eq!(std::fs::metadata(&key).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(!lines(run(&b.0, &["connections"], ""))[0].to_string().contains("hidden"));
+    lines(run(&b.0, &["disconnect", "my-ai"], ""));
+    assert!(!key.exists() && !lines(run(&b.0, &["ais"], ""))[0].to_string().contains("tiny"));
+    assert!(lines(run(&b.0, &["ask", "own:my-ai/tiny-1"], "Hi"))[0]["type"] == "error");
+}
+
+#[test]
+fn a_wrong_key_is_not_saved() {
+    let (port, _came) = api(&[("/v1/models", "401 No", r#"{"error":{"message":"bad"}}"#)]);
+    let b = boxed("wrong-key", "", "");
+    let connect = |address: String| {
+        let said = lines(run(&b.0, &["connect"], &format!("{{\"name\":\"X\",\"address\":\"{address}\",\"key\":\"k\"}}")));
+        said[0]["text"].as_str().unwrap().to_string()
+    };
+    assert_eq!(connect(format!("127.0.0.1:{port}")), "X did not accept the key.");
+    assert!(connect("127.0.0.1:9".into()).contains("Start X"));
+    assert!(connect("http://example.com/v1".into()).contains("not protected"));
+    assert!(!b.0.join("state/toren-assistant/own").exists());
+}
+
 #[test]
 fn what_is_left_is_kept_for_the_next_time() {
     let b = boxed("usage", "echo '{\"result\":\"Current session: 6% used · resets Dec 27, 5:40pm (Asia/Kolkata)\"}'", "");
