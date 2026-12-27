@@ -3,6 +3,7 @@
 
 mod ai;
 mod chats;
+mod hardware;
 mod models;
 mod own;
 mod rpc;
@@ -23,6 +24,7 @@ const HELP: &str = "toren-assistant: chat with the AI tools on this computer
                                       with name, address and key
   toren-assistant connections         What is connected, without the keys
   toren-assistant disconnect ID       Remove one and its key
+  toren-assistant hardware            How the computer is doing, as an AI gets it when it asks
   toren-assistant guide               The parts of Toren's guide for the question on stdin
   toren-assistant chats               The saved chats, newest first
   toren-assistant chat CHAT           One saved chat
@@ -61,6 +63,10 @@ fn main() {
             let mut question = String::new();
             let _ = std::io::stdin().take(200_000).read_to_string(&mut question);
             print!("{}", skills::about(&question, ""));
+            Ok(())
+        }
+        ["hardware"] => {
+            println!("{}", hardware::status());
             Ok(())
         }
         ["connect"] => own::connect().map(emit),
@@ -112,11 +118,19 @@ fn ask(ai: &str, chat: Option<&str>) -> Result<(), String> {
     chats::add(&mut chat, json!({"role": "user", "text": question}))?;
     emit(json!({"type": "start", "chat": chat["id"]}));
 
-    let answer = ai::ask(&ai, &chats::prompt(&chat), |text| {
-        emit(json!({"type": "delta", "text": text}))
-    });
+    let prompt = chats::prompt(&chat);
+    let (mut answer, looked) = listen(&ai, &prompt);
+    if looked && !answer.stopped && answer.problem.is_none() {
+        emit(json!({"type": "hardware"}));
+        let status = hardware::status();
+        let prompt = format!("{prompt}\n\nThis is how my computer is doing right now:\n<hardware>\n{status}\n</hardware>\nAnswer my message with it now.");
+        answer = listen(&ai, &prompt).0;
+    }
     if !answer.text.trim().is_empty() {
         let mut message = json!({"role": "ai", "text": answer.text, "ai": ai.name()});
+        if looked {
+            message["looked"] = json!(true);
+        }
         if answer.stopped || answer.problem.is_some() {
             message["stopped"] = json!(true);
         }
@@ -134,9 +148,26 @@ fn ask(ai: &str, chat: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// Asks and passes the answer on. Says too whether the AI wants to see the hardware.
+fn listen(ai: &ai::Ai, prompt: &str) -> (ai::Answer, bool) {
+    let mut watch = ai::Watch::default();
+    let mut shown = String::new();
+    let mut say = |text: String| {
+        if !text.is_empty() {
+            emit(json!({"type": "delta", "text": text}));
+            shown.push_str(&text);
+        }
+    };
+    let mut answer = ai::ask(ai, prompt, |text| say(watch.pass(text)));
+    say(watch.rest());
+    answer.text = shown;
+    (answer, watch.asked)
+}
+
 /// The panel is part of the program, so that the two always fit together.
-const PANEL: [(&str, &str); 9] = [
+const PANEL: [(&str, &str); 10] = [
     ("Chat.qml", include_str!("../panel/Chat.qml")),
+    ("Clip.qml", include_str!("../panel/Clip.qml")),
     ("Connect.qml", include_str!("../panel/Connect.qml")),
     ("Icon.qml", include_str!("../panel/Icon.qml")),
     ("Look.qml", include_str!("../panel/Look.qml")),

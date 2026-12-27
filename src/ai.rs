@@ -24,8 +24,42 @@ Super+Space opens the launcher and Super+K shows all shortcuts; \"toren doctor\"
 If you do not know how something works in Toren, say so. \
 You talk in a small panel, so answer briefly and in plain words, in the language of the question; \
 go into detail only when asked. Markdown is shown, but no tables and no pictures. \
-You can only talk for now: you cannot see the screen, open apps, read files or go online. \
-Never say that you did such a thing; say how the person can do it.";
+You cannot see the screen, open apps, read files or go online. \
+Never say that you did such a thing; say how the person can do it. \
+But you can look at the hardware as it is right now: heat, fans, processor, memory, graphics, free space, battery, charger and the busiest programs. \
+For that, write [[hardware]] as your whole answer and nothing else. That is no tool of yours but plain text; you then get the values and answer with them. \
+Do it whenever the question needs such a value, instead of guessing or telling the person to look.";
+
+/// What an AI writes to see the hardware.
+pub const HARDWARE: &str = "[[hardware]]";
+
+/// Lets an answer through as it comes, but not the word for the hardware.
+#[derive(Default)]
+pub struct Watch {
+    held: String,
+    pub asked: bool,
+}
+
+impl Watch {
+    /// What can be shown now. The end is held back while it could become the word.
+    pub fn pass(&mut self, text: &str) -> String {
+        if self.asked {
+            return String::new();
+        }
+        self.held.push_str(text);
+        if let Some(at) = self.held.find(HARDWARE) {
+            self.asked = true;
+            return std::mem::take(&mut self.held)[..at].into();
+        }
+        let keep = (1..HARDWARE.len()).rev().find(|n| self.held.ends_with(&HARDWARE[..*n])).unwrap_or(0);
+        let rest = self.held.split_off(self.held.len() - keep);
+        std::mem::replace(&mut self.held, rest)
+    }
+    /// The answer ended: what was held back was only text.
+    pub fn rest(&mut self) -> String {
+        std::mem::take(&mut self.held)
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tool {
@@ -219,7 +253,7 @@ fn write(file: &Path, text: &str) -> Result<(), String> {
 
 fn role_file() -> Result<PathBuf, String> {
     let file = chats::private_dir(chats::state())?.join("role.md");
-    write(&file, &format!("{ROLE}\nUse no tools."))?;
+    write(&file, &format!("{ROLE}\nYour own tools are all off."))?;
     Ok(file)
 }
 
@@ -296,7 +330,7 @@ fn boxed() -> Result<Command, String> {
 /// What goes to the tool on stdin.
 fn input(ai: &Ai, prompt: &str) -> String {
     // for those with no place of its own for the role
-    let text = || format!("{ROLE}\nUse none of your tools: they are all off.\n\n{prompt}");
+    let text = || format!("{ROLE}\nYour own tools are all off.\n\n{prompt}");
     match ai.tool {
         Tool::Antigravity => format!("{}\n", json!({"event": "user", "message": {"role": "user", "content": text()}})),
         Tool::Copilot => text(),
@@ -323,7 +357,8 @@ fn end_child(signal: i32) {
 /// The panel stops an answer with SIGTERM. The tool ends, and what it said so
 /// far is saved like any answer.
 fn listen_for_stop() {
-    unsafe {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut set);
         for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
@@ -338,7 +373,7 @@ fn listen_for_stop() {
             std::thread::sleep(Duration::from_secs(2));
             end_child(libc::SIGKILL);
         });
-    }
+    });
 }
 
 fn start(ai: &Ai, prompt: &str) -> Result<Child, String> {
@@ -643,6 +678,20 @@ mod tests {
         assert_eq!(heard(&[r#"[{"error": {"message": "Bad key"}}]"#, "http:400"]), "!400 Bad key");
         assert_eq!(heard(&[say, r#"data: {"error":{"message":"Overloaded"}}"#]), "Hi!Overloaded");
         assert_eq!(heard(&["<html>", "http:502"]), "!502 ");
+    }
+
+    #[test]
+    fn the_word_for_the_hardware_is_never_shown() {
+        let hear = |parts: &[&str]| {
+            let mut w = Watch::default();
+            let mut shown: String = parts.iter().map(|p| w.pass(p)).collect();
+            shown += &w.rest();
+            (shown, w.asked)
+        };
+        assert_eq!(hear(&["[[hard", "ware]]"]), ("".into(), true));
+        assert_eq!(hear(&["Let me look.\n[", "[hardware]] and more", "x"]), ("Let me look.\n".into(), true));
+        assert_eq!(hear(&["a [", "[b]] [[hard"]), ("a [[b]] [[hard".into(), false));
+        assert_eq!(hear(&["ज[[", "ज"]), ("ज[[ज".into(), false));
     }
 
     #[test]

@@ -10,6 +10,7 @@ Item {
     required property string text
     required property string ai
     required property bool stopped
+    required property bool looked
     readonly property bool mine: role === "user"
     readonly property var parts: mine ? [] : Parts.split(text)
     implicitHeight: mine ? bubble.height : column.height
@@ -29,7 +30,9 @@ Item {
             text: msg.mine ? msg.text : ""
             textFormat: TextEdit.PlainText
             wrapMode: TextEdit.Wrap
-            readOnly: true; selectByMouse: true
+            readOnly: true; selectByMouse: true; persistentSelection: true
+            onSelectedTextChanged: Clip.selected(this)
+            Keys.onPressed: e => { if (Clip.key(e)) e.accepted = true; }
             color: Look.ink; selectionColor: Look.accent; selectedTextColor: Look.onAccent
             font.pixelSize: 14
         }
@@ -56,7 +59,9 @@ Item {
                     text: part.p.code ? "" : part.p.text
                     textFormat: msg.role === "error" ? TextEdit.PlainText : TextEdit.MarkdownText
                     wrapMode: TextEdit.Wrap
-                    readOnly: true; selectByMouse: true
+                    readOnly: true; selectByMouse: true; persistentSelection: true
+                    onSelectedTextChanged: Clip.selected(this)
+                    Keys.onPressed: e => { if (Clip.key(e)) e.accepted = true; }
                     color: msg.role === "error" ? Look.alert : Look.ink
                     selectionColor: Look.accent; selectedTextColor: Look.onAccent
                     font.pixelSize: 14
@@ -77,7 +82,9 @@ Item {
                         text: part.p.code ? part.p.text : ""
                         textFormat: TextEdit.PlainText
                         wrapMode: TextEdit.WrapAnywhere
-                        readOnly: true; selectByMouse: true
+                        readOnly: true; selectByMouse: true; persistentSelection: true
+                        onSelectedTextChanged: Clip.selected(this)
+                        Keys.onPressed: e => { if (Clip.key(e)) e.accepted = true; }
                         color: Look.ink; selectionColor: Look.accent; selectedTextColor: Look.onAccent
                         font.family: Look.mono; font.pixelSize: 13
                     }
@@ -87,18 +94,30 @@ Item {
                         size: 26
                         symbol: copied.running ? "check" : "content_copy"
                         on: copied.running
-                        onClicked: { Quickshell.clipboardText = part.p.text; copied.restart(); }
+                        onClicked: { Clip.copy(part.p.text); copied.restart(); }
                         Timer { id: copied; interval: 1500 }
                     }
                 }
             }
         }
-        Text {
-            visible: text !== ""
-            text: [msg.ai, msg.stopped ? "stopped" : ""].filter(t => t).join(" · ")
-            textFormat: Text.PlainText
-            color: Look.dim
-            font.pixelSize: 11
+        Row {
+            visible: msg.text !== ""
+            spacing: 6
+            Icon {
+                id: copyAll
+                size: 24
+                symbol: done.running ? "check" : "content_copy"
+                on: done.running
+                onClicked: { Clip.copy(msg.text); done.restart(); }
+                Timer { id: done; interval: 1500 }
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: [msg.ai, msg.looked ? "looked at the hardware" : "", msg.stopped ? "stopped" : ""].filter(t => t).join(" · ")
+                textFormat: Text.PlainText
+                color: Look.dim
+                font.pixelSize: 11
+            }
         }
     }
 }

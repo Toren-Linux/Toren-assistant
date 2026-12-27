@@ -12,6 +12,7 @@ Rectangle {
     readonly property string program: Quickshell.env("TOREN_ASSISTANT") || "toren-assistant"
     readonly property bool busy: asking.running
     property bool waiting: false      // asked, and nothing said yet
+    property bool looking: false      // the AI asked to see the hardware
     property string chatId: ""
     property var ais: []
     property var ai: ais.find(a => a.id === saved.ai) || ais.find(Parts.answers) || ais[0] || null
@@ -45,12 +46,13 @@ Rectangle {
         text = text.trim();
         if (!text || chat.busy || !chat.ai) return;
         chat.view = "chat";
-        messages.append({ role: "user", text: text, ai: "", stopped: false });
+        messages.append({ role: "user", text: text, ai: "", stopped: false, looked: false });
         list.follow = true;
         asking.question = text;
         asking.stopped = false;
         asking.command = [chat.program, "ask", chat.ai.id].concat(chat.chatId ? [chat.chatId] : []);
         chat.waiting = true;
+        chat.looking = false;
         asking.stdinEnabled = true;
         asking.running = true;
     }
@@ -80,13 +82,18 @@ Rectangle {
         } else if (v.type === "delta") {
             if (chat.waiting) {
                 chat.waiting = false;
-                messages.append({ role: "ai", text: v.text, ai: chat.ai.tool + " · " + chat.ai.name, stopped: false });
+                messages.append({ role: "ai", text: v.text, ai: chat.ai.tool + " · " + chat.ai.name, stopped: false, looked: chat.looking });
             } else {
                 messages.setProperty(last, "text", messages.get(last).text + v.text);
             }
+        } else if (v.type === "hardware") {
+            // what it said before was only that it will look
+            if (!chat.waiting) messages.remove(last);
+            chat.waiting = true;
+            chat.looking = true;
         } else if (v.type === "error") {
             chat.waiting = false;
-            messages.append({ role: "error", text: v.text, ai: "", stopped: false });
+            messages.append({ role: "error", text: v.text, ai: "", stopped: false, looked: false });
         }
     }
 
@@ -101,7 +108,7 @@ Rectangle {
             if (stopped && last >= 0 && messages.get(last).role === "ai")
                 messages.setProperty(last, "stopped", true);
             else if (chat.waiting)
-                messages.append({ role: "error", text: stopped ? "Stopped." : "No answer came. Try again.", ai: "", stopped: false });
+                messages.append({ role: "error", text: stopped ? "Stopped." : "No answer came. Try again.", ai: "", stopped: false, looked: false });
             chat.waiting = false;
             input.forceActiveFocus();
         }
@@ -115,7 +122,7 @@ Rectangle {
                 if (v.type !== "chat" || chat.busy) return;
                 messages.clear();
                 for (var m of v.messages)
-                    messages.append({ role: m.role, text: m.text, ai: m.ai || "", stopped: m.stopped === true });
+                    messages.append({ role: m.role, text: m.text, ai: m.ai || "", stopped: m.stopped === true, looked: m.looked === true });
                 chat.chatId = v.id;
                 chat.view = "chat";
                 list.follow = true;
@@ -193,7 +200,7 @@ Rectangle {
         Orb { id: face; anchors { left: parent.left; leftMargin: 18; verticalCenter: parent.verticalCenter } busy: chat.busy }
         Text {
             anchors { left: face.right; leftMargin: 11; verticalCenter: parent.verticalCenter }
-            text: chat.view === "history" ? "Chats" : chat.view === "limits" ? "Toren" : chat.view === "ais" ? "Models" : chat.view === "connect" ? "Add an AI" : chat.waiting ? "Thinking" : chat.busy ? "Answering" : "Toren"
+            text: chat.view === "history" ? "Chats" : chat.view === "limits" ? "Toren" : chat.view === "ais" ? "Models" : chat.view === "connect" ? "Add an AI" : chat.waiting ? (chat.looking ? "Looking at the hardware" : "Thinking") : chat.busy ? "Answering" : "Toren"
             color: Look.ink
             font.pixelSize: 14; font.weight: Font.DemiBold
         }
@@ -309,6 +316,8 @@ Rectangle {
             // all of them, so that the end of the chat is where it is said to be
             cacheBuffer: 100000
             boundsBehavior: Flickable.StopAtBounds
+            // a mouse that is pulled over a text selects it; a finger scrolls
+            Component.onCompleted: if ("acceptedButtons" in list) list["acceptedButtons"] = Qt.NoButton
             model: messages
             delegate: Message { width: list.width }
             footer: Item {
@@ -546,7 +555,9 @@ Rectangle {
                             typed.contentY = cursorRectangle.y + cursorRectangle.height - typed.height;
                     }
                     Keys.onPressed: e => {
-                        if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
+                        if (input.selectedText === "" && Clip.key(e)) {
+                            e.accepted = true;
+                        } else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
                             e.accepted = true;
                             sendButton.go();
                         } else if (e.key === Qt.Key_Escape) {

@@ -32,6 +32,12 @@ function safe(text) {
     return text.replace(/</g, "<\u200b").replace(/!(?=\[)/g, "!\u200b");
 }
 
+// What goes to the clipboard: without the marks of safe(), and with the line
+// ends of a file instead of those Qt has inside a text.
+function plain(text) {
+    return text.replace(/\u200b/g, "").replace(/[\u2028\u2029]/g, "\n").replace(/\u00a0/g, " ");
+}
+
 function isWeb(link) {
     return /^https?:\/\/[^\s]+$/i.test(link);
 }

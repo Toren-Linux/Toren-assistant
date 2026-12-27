@@ -39,3 +39,6 @@ test("only programs on this computer go without https", () => {
     for (const p of c.places) assert.ok(p.address === "" || p.address.startsWith(p.keys ? "https://" : "http://127.0.0.1:"), p.name);
     for (const p of c.places) assert.ok(!p.keys || c.isWeb(p.keys));
 });
+test("what is copied has no hidden marks", () => {
+    assert.equal(c.plain(c.safe("a <b> ![x]") + "\u2029next"), "a <b> ![x]\nnext");
+});

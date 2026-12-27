@@ -98,6 +98,21 @@ fn stop_ends_the_tool_and_keeps_what_it_said() {
 }
 
 #[test]
+fn an_ai_can_ask_for_the_hardware() {
+    let claude = format!("cat >$T/asked; {DELTA}\nif grep -q '^Processor: ' $T/asked; then say 'All cool'; else say 'One moment. '; say '[[hard'; say 'ware]]'; fi; echo '{{\"type\":\"result\",\"is_error\":false}}'");
+    let b = boxed("hardware", &claude, "");
+    let out = lines(run(&b.0, &["ask", "claude:haiku"], "How hot is it?"));
+    let kinds: Vec<_> = out.iter().map(|l| l["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["start", "delta", "hardware", "delta", "done"]);
+    assert!(!out.iter().any(|l| l.to_string().contains("[[")));
+    let asked = std::fs::read_to_string(b.0.join("asked")).unwrap();
+    assert!(asked.contains("How hot is it?") && asked.contains("\nMemory: "), "{asked}");
+    let chat = lines(run(&b.0, &["chat", out[0]["chat"].as_str().unwrap()], "")).remove(0);
+    assert_eq!((&chat["messages"][1]["text"], &chat["messages"][1]["looked"]), (&"All cool".into(), &true.into()));
+    assert_eq!(chat["messages"].as_array().unwrap().len(), 2);
+}
+
+#[test]
 fn a_used_up_limit_is_said_plainly() {
     let b = boxed("limit", "echo 'Not logged in' >&2; exit 1",
         "echo '{\"type\":\"error\",\"error\":{\"message\":\"Free usage limit reached.\",\"status\":429}}'; exit 1");
