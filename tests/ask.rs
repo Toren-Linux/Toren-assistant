@@ -113,6 +113,15 @@ fn an_ai_can_ask_for_the_hardware() {
 }
 
 #[test]
+fn every_tool_is_shown_also_when_it_is_missing() {
+    let b = boxed("tools", "", "");
+    let all = lines(run(&b.0, &["tools"], "")).remove(0);
+    let here = |name| all.as_array().unwrap().iter().find(|t| t["name"] == name).unwrap()["here"].as_bool().unwrap();
+    assert!(here("Claude Code") && here("OpenCode") && !here("Antigravity"));
+    assert_eq!(all.as_array().unwrap().len(), 8);
+}
+
+#[test]
 fn a_used_up_limit_is_said_plainly() {
     let b = boxed("limit", "echo 'Not logged in' >&2; exit 1",
         "echo '{\"type\":\"error\",\"error\":{\"message\":\"Free usage limit reached.\",\"status\":429}}'; exit 1");

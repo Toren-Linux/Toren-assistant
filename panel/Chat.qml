@@ -414,6 +414,7 @@ Rectangle {
             program: chat.program
             onConnected: v => { lookup.then = v; lookup.running = true; }
             onChanged: lookup.running = true
+            onToolChosen: name => { chat.view = "ais"; chat.tool = name; aiList.positionViewAtBeginning(); }
         }
 
         // ── the AIs ──

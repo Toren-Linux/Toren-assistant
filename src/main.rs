@@ -20,6 +20,7 @@ const HELP: &str = "toren-assistant: chat with the AI tools on this computer
   toren-assistant usage [new]         How much of each AI is left, as last seen or asked anew
   toren-assistant ask AI [CHAT]       Ask what comes in on stdin, in a new chat or in CHAT.
                                       AI is a tool and its model, such as claude:haiku
+  toren-assistant tools               The AI tools this works with, and which are installed
   toren-assistant connect             Connect an API or a local AI, given on stdin as JSON
                                       with name, address and key
   toren-assistant connections         What is connected, without the keys
@@ -67,6 +68,11 @@ fn main() {
         }
         ["hardware"] => {
             println!("{}", hardware::status());
+            Ok(())
+        }
+        ["tools"] => {
+            let all = ai::TOOLS.into_iter().filter(|t| *t != ai::Tool::Own);
+            emit(all.map(|t| json!({"name": t.name(), "here": t.here(), "site": t.site()})).collect());
             Ok(())
         }
         ["connect"] => own::connect().map(emit),

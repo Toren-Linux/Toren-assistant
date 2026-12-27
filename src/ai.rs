@@ -110,6 +110,20 @@ impl Tool {
             Tool::Own => "Your own",
         }
     }
+    /// Where its maker says how to install it.
+    pub fn site(self) -> &'static str {
+        match self {
+            Tool::Claude => "https://code.claude.com/docs/en/setup",
+            Tool::OpenCode => "https://opencode.ai/download",
+            Tool::Antigravity => "https://antigravity.google/download",
+            Tool::Grok => "https://x.ai/cli",
+            Tool::Codex => "https://developers.openai.com/codex/cli",
+            Tool::Gemini => "https://geminicli.com/docs/get-started/installation/",
+            Tool::Copilot => "https://docs.github.com/en/copilot/how-tos/copilot-cli",
+            Tool::Ollama => "https://ollama.com/download/linux",
+            Tool::Own => "",
+        }
+    }
     pub fn here(self) -> bool {
         if self == Tool::Own {
             return !own::all().is_empty();

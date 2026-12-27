@@ -8,16 +8,18 @@ Item {
     id: page
     required property string program
     property var connections: []
+    property var tools: []
     property var place: Parts.places[0]
     property string problem: ""
     readonly property bool other: place.name === "Other"
     signal connected(var v)
     signal changed()
+    signal toolChosen(string name)
 
     onVisibleChanged: {
         key.clear();
         page.problem = "";
-        if (visible) { known.running = true; key.forceActiveFocus(); }
+        if (visible) { known.running = true; tools.running = true; key.forceActiveFocus(); }
     }
     function pick(p) {
         page.place = p;
@@ -40,6 +42,11 @@ Item {
         id: known
         command: [page.program, "connections"]
         stdout: StdioCollector { onStreamFinished: { try { page.connections = JSON.parse(text); } catch (e) { page.connections = []; } } }
+    }
+    Process {
+        id: tools
+        command: [page.program, "tools"]
+        stdout: StdioCollector { onStreamFinished: { try { page.tools = JSON.parse(text); } catch (e) { page.tools = []; } } }
     }
     Process {
         id: adding
@@ -94,6 +101,46 @@ Item {
             id: all
             width: parent.width
             spacing: 10
+            Text { text: "AI tools"; color: Look.ink; font.pixelSize: 13; font.weight: Font.DemiBold }
+            Flow {
+                width: parent.width
+                spacing: 6
+                Repeater {
+                    model: page.tools
+                    Rectangle {
+                        id: tool
+                        required property var modelData
+                        width: toolRow.width + 22; height: 30; radius: 15
+                        color: toolArea.containsMouse ? Look.fillHover : modelData.here ? Look.fill : "transparent"
+                        border.color: Look.line
+                        Row {
+                            id: toolRow
+                            anchors.centerIn: parent
+                            spacing: 5
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: tool.modelData.here ? "check" : "download"
+                                color: tool.modelData.here ? Look.accent : Look.dim
+                                font.family: "Material Symbols Rounded"; font.pixelSize: 16
+                            }
+                            Text { anchors.verticalCenter: parent.verticalCenter; text: tool.modelData.name; color: tool.modelData.here ? Look.ink : Look.dim; font.pixelSize: 13 }
+                        }
+                        MouseArea {
+                            id: toolArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (tool.modelData.here) page.toolChosen(tool.modelData.name);
+                                else if (Parts.isWeb(tool.modelData.site)) Qt.openUrlExternally(tool.modelData.site);
+                            }
+                        }
+                    }
+                }
+            }
+            Text {
+                width: parent.width; wrapMode: Text.Wrap
+                text: "Those with a check are installed. The others open a page that says how to install them. Sign in to each once, in a terminal."
+                color: Look.dim; font.pixelSize: 12
+            }
+            Text { topPadding: 6; text: "With your own key, or a local model"; color: Look.ink; font.pixelSize: 13; font.weight: Font.DemiBold }
             Flow {
                 width: parent.width
                 spacing: 6
