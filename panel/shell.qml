@@ -29,7 +29,8 @@ ShellRoot {
         id: win
         visible: !root.leaving
         anchors.bottom: true
-        margins.bottom: 84
+        // lower on a screen that is too short for it
+        margins.bottom: Math.max(20, Math.min(130, (win.screen?.height ?? 1080) - implicitHeight - 50))
         exclusionMode: ExclusionMode.Ignore
         implicitWidth: 600
         implicitHeight: 580
