@@ -28,10 +28,10 @@ ShellRoot {
     PanelWindow {
         id: win
         visible: !root.leaving
-        anchors.bottom: true
-        // lower on a screen that is too short for it
-        margins.bottom: Math.max(20, Math.min(130, (win.screen?.height ?? 1080) - implicitHeight - 50))
-        exclusionMode: ExclusionMode.Ignore
+        // at the top of the screen, just under the bar
+        anchors.top: true
+        margins.top: 12
+        exclusiveZone: 0
         implicitWidth: 600
         implicitHeight: 580
         color: "transparent"
