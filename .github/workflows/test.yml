@@ -28,4 +28,4 @@ jobs:
         shell: sh
         env:
           CI: "1"
-        run: sh panel/load_test.sh
+        run: sh tests/panel_load.sh

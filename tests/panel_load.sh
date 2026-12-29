@@ -12,7 +12,7 @@ if ! command -v quickshell >/dev/null 2>&1; then
     exit 0
 fi
 
-panel_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+panel_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/../panel" && pwd)
 if [ ! -f "$panel_dir/shell.qml" ]; then
     echo "panel load test: FAIL: missing $panel_dir/shell.qml" >&2
     exit 1
