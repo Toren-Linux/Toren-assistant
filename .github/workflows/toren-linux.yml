@@ -21,7 +21,33 @@ permissions:
   contents: read
 
 jobs:
+  panel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    container: ghcr.io/void-linux/void-glibc-full:latest
+    steps:
+      - name: Install dependencies
+        shell: sh
+        run: |
+          xbps-install -Syu xbps
+          xbps-install -Sy git nodejs quickshell qt6-declarative qt6-svg qt6-wayland qt6-shadertools
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Test panel parts
+        shell: sh
+        run: node --test panel/parts.test.mjs
+      - name: Load test
+        shell: sh
+        env:
+          CI: "1"
+        run: sh panel/load_test.sh
+
   build:
+    needs: panel
     runs-on: ubuntu-22.04 # an older glibc than any Toren install has
     timeout-minutes: 20
     permissions:

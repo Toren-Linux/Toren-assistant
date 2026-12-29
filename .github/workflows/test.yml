@@ -13,3 +13,19 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: node --test panel/parts.test.mjs
+  panel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: ghcr.io/void-linux/void-glibc-full:latest
+    steps:
+      - name: Install dependencies
+        shell: sh
+        run: |
+          xbps-install -Syu xbps
+          xbps-install -Sy git quickshell qt6-declarative qt6-svg qt6-wayland qt6-shadertools
+      - uses: actions/checkout@v7
+      - name: Load test
+        shell: sh
+        env:
+          CI: "1"
+        run: sh panel/load_test.sh
